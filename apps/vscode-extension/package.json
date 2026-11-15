@@ -1,0 +1,92 @@
+{
+  "name": "catalase-vscode",
+  "displayName": "Catalase",
+  "description": "Catalase AI chat and agent tools inside stock VS Code — connects to the same ai-backend WebSocket API as the Catalase desktop IDE.",
+  "version": "0.0.1",
+  "publisher": "catalase",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "AI",
+    "Chat",
+    "Programming Languages"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "catalase",
+          "title": "Catalase",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "catalase": [
+        {
+          "type": "webview",
+          "id": "catalase.chatView",
+          "name": "Chat"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "catalase.explainSelection",
+        "title": "Catalase: Explain Selection"
+      },
+      {
+        "command": "catalase.openSettings",
+        "title": "Catalase: Settings"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "catalase.explainSelection",
+          "group": "catalase",
+          "when": "editorHasSelection"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Catalase",
+      "properties": {
+        "catalase.backendUrl": {
+          "type": "string",
+          "default": "ws://127.0.0.1:7432/",
+          "scope": "machine",
+          "description": "WebSocket URL of the Catalase ai-backend (packages/ai-backend). Must be running separately — the extension does not start it."
+        },
+        "catalase.backendHttpUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:7432",
+          "scope": "machine",
+          "description": "HTTP base URL of the Catalase ai-backend, for non-WebSocket endpoints (settings, repo map)."
+        },
+        "catalase.defaultModel": {
+          "type": "string",
+          "default": "qwen2.5-coder:1.5b",
+          "description": "Default model id sent with each chat request. Matches the desktop app's model string convention (litellm-style, e.g. 'anthropic/claude-sonnet-5' for cloud, a bare Ollama tag for local)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --platform=node --format=cjs",
+    "watch": "npm run build -- --watch",
+    "build:test": "esbuild src/chatViewProvider.ts --bundle --outfile=dist-test/chatViewProvider.js --external:vscode --platform=node --format=cjs",
+    "test:unit": "npm run build:test && node scripts/test-webview-protocol.js",
+    "dist:vsix": "npm run build && vsce package --allow-missing-repository"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.9.2",
+    "esbuild": "^0.21.5",
+    "typescript": "^5.6.0"
+  }
+}

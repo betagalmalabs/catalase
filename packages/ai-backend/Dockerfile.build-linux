@@ -1,0 +1,29 @@
+# Freezes ai-backend into a native Linux ELF binary via PyInstaller,
+# run inside a real Linux environment (this repo is developed on Windows,
+# which cannot produce a Linux binary — PyInstaller freezes are
+# platform-native). Not a runtime image; only used to produce
+# dist/ai-backend, copied out via `docker cp` afterward. See
+# build_ai_backend.py for the actual PyInstaller invocation this reuses.
+#
+# Pinned to -bookworm (glibc 2.36) rather than plain python:3.12-slim.
+# A PyInstaller binary links against the build machine's glibc and will
+# only start on a target with glibc >= that version. The unpinned tag now
+# resolves to Debian trixie (glibc 2.38), which produced a binary that
+# died at startup on Debian 12 and Ubuntu 22.04 LTS with:
+#   libm.so.6: version `GLIBC_2.38' not found
+# Bookworm covers Ubuntu 22.04+, Debian 12+, and current Fedora. Moving
+# this to a newer base silently breaks older distros — verify against a
+# bookworm container before changing it.
+FROM python:3.12-bookworm
+
+# PyInstaller on Linux needs objdump (from binutils) to inspect shared
+# library dependencies when building the frozen binary.
+RUN apt-get update && apt-get install -y --no-install-recommends binutils && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+RUN python build_ai_backend.py

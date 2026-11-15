@@ -1,0 +1,52 @@
+fastapi~=0.141.0
+uvicorn[standard]~=0.52.0
+websockets~=17.0
+litellm~=1.98.0
+tree-sitter~=0.26.0
+tree-sitter-python~=0.25.0
+tree-sitter-javascript~=0.25.0
+tree-sitter-typescript~=0.23.0
+networkx~=3.6.0
+scipy~=1.18.0
+matplotlib~=3.11.0
+pillow~=12.3.0
+pydantic~=2.13.0
+httpx~=0.28.0
+psutil~=7.0.0
+ruff~=0.16.0
+pyinstaller~=6.22.0
+mcp~=2.2.0
+
+# Optional: real layer-by-layer local inference backend (llamacpp_client.py).
+# Confirmed working end-to-end (2026-09-14): real model load + streamed
+# inference via the actual LlamaCppClient class, not just a raw library
+# smoke test. No prebuilt wheel exists for every Python/OS combo, so this
+# builds from source -- on Windows that needs, in order:
+#   1. A C++ toolchain: Visual Studio Build Tools with the "Desktop
+#      development with C++" workload (provides both MSVC and a bundled
+#      CMake), run from inside a "Developer Command Prompt" (or after
+#      sourcing vcvars64.bat) so cl.exe/cmake.exe are on PATH.
+#   2. Python-side build backend deps first: `pip install scikit-build-core
+#      cmake ninja` -- a plain `pip install llama-cpp-python` alone does not
+#      pull these in on every setup.
+#   3. If the build fails with a "No such file or directory" error pointing
+#      at a very long nested path (llama.cpp's vendored web UI has deeply
+#      nested folder names) -- Windows' default 260-char MAX_PATH limit is
+#      hit extracting the source tarball. Either enable long paths
+#      (HKLM\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled=1,
+#      needs admin) or point TEMP/TMP at a short path (e.g. `set TEMP=C:\b`)
+#      for the duration of the install -- both work; the short-TEMP route
+#      needs no elevation.
+# Left commented out of the hard install list so a fresh
+# `pip install -r requirements.txt` never fails the whole backend over an
+# optional (if now fully working, given the above) feature;
+# llamacpp_client.is_available() detects its absence and the app falls back
+# to the existing Ollama backend either way.
+# llama-cpp-python~=0.3.35
+
+# Real gap (2026-09-14): the llama-cpp-python PyPI wheel/build above does
+# NOT bundle the standalone `llama-quantize` CLI (a separate llama.cpp build
+# target from the Python bindings) -- llamacpp_client.ensure_quantized()
+# only needs it to UPGRADE an under-quantized model's tier; a model already
+# at or above the recommended tier (the common case for anything pulled via
+# Ollama) loads and runs with no re-quantization needed at all.

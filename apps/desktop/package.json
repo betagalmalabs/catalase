@@ -1,0 +1,60 @@
+{
+  "name": "catalase-desktop",
+  "version": "0.0.6-alpha.2",
+  "releaseLabel": "0.0.06-Alpha.2",
+  "description": "Catalase IDE — lightweight Electron + Monaco shell",
+  "private": true,
+  "license": "Apache-2.0",
+  "author": {
+    "name": "Catalase",
+    "email": "noreply@catalase.dev"
+  },
+  "homepage": ".",
+  "main": "main/main.js",
+  "scripts": {
+    "dev:renderer": "vite",
+    "dev:electron": "node scripts/run-electron-script.js main/main.js",
+    "dev": "npm run build:renderer && npm run dev:electron",
+    "build:renderer": "vite build",
+    "test:smoke": "node scripts/run-electron-script.js scripts/smoke-test.js",
+    "test:playwright": "node scripts/playwright-smoke.js",
+    "test:regressions": "node scripts/test-0-0-4-regressions.js",
+    "test:regressions:e2e": "node scripts/playwright-0-0-4-regressions.js",
+    "test:unit": "node scripts/test-prompt-detector.js",
+    "test:main": "node scripts/test-main-process.js",
+    "postinstall": "node scripts/fix-node-pty-winpty-build.js",
+    "rebuild:electron": "node scripts/fix-node-pty-winpty-build.js && electron-builder install-app-deps",
+    "build-info": "node scripts/write-build-info.js",
+    "dist:win": "npm run build:renderer && npm run build-info && electron-builder --win --publish never --config electron-builder.config.js",
+    "dist:linux": "npm run build:renderer && electron-builder --linux --publish never --config electron-builder.config.js",
+    "dist:linux-deb": "npm run build:renderer && electron-builder --linux deb --publish never --config electron-builder.config.js",
+    "check:version": "node scripts/check-version-sync.js",
+    "check:contrast": "node scripts/check-contrast.js"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.9",
+    "node-pty": "^1.1.0",
+    "pyright": "^1.1.413",
+    "ws": "^8.22.0"
+  },
+  "devDependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "dompurify": "^3.4.17",
+    "electron": "^45.0.0",
+    "electron-builder": "^26.15.3",
+    "fflate": "^0.8.3",
+    "mammoth": "^1.13.0",
+    "marked": "^18.1.0",
+    "monaco-editor": "^0.50.0",
+    "pdfjs-dist": "^6.4.299",
+    "playwright": "^1.62.1",
+    "vite": "^8.3.5",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "allowScripts": {
+    "electron@45.0.0": true,
+    "node-pty@1.1.0": true,
+    "electron-winstaller@5.4.0": true
+  }
+}

@@ -1,0 +1,16 @@
+line-length = 120
+target-version = "py312"
+extend-exclude = [".venv", "__pycache__", ".catalase"]
+
+[lint]
+select = ["E", "F", "I", "SIM", "TRY", "RUF"]
+ignore = [
+  "E501",   # line length is a soft goal here, not a hard gate
+  "TRY003", # inline exception messages are the existing convention in this codebase
+  "TRY300", # control-flow-in-try (early return before except) is used deliberately throughout
+  "TRY301", # abstract-raise-to-inner-function fights this codebase's "raise inline, classify in one except" pattern
+  "TRY004", # ValueError-for-bad-shape is intentional here, not a type-check mistake
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["TRY"]  # test files intentionally use broad asserts/exceptions

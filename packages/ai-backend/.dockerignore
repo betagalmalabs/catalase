@@ -1,0 +1,9 @@
+.venv
+dist
+build
+build_assets
+__pycache__
+*.pyc
+.pytest_cache
+.catalase
+*.egg-info

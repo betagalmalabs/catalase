@@ -1,0 +1,75 @@
+node_modules/
+dist/
+dist-test/
+build/
+# apps/desktop/build is electron-builder's buildResources input (the app
+# icon), not generated output -- the blanket build/ rule above would
+# otherwise swallow it.
+!apps/desktop/build/
+!apps/desktop/build/*
+*.spec
+packages/ai-backend/build_assets/
+packages/ai-backend/dist-linux/
+apps/desktop/dist-linux-installers/
+apps/desktop/archive/
+/release/
+*.vsix
+*.pyc
+__pycache__/
+.pytest_cache/
+.venv/
+venv/
+.catalase/
+*.egg-info/
+apps/desktop/scripts/_fixtures/
+.DS_Store
+Thumbs.db
+
+# Session debug/one-off artifacts -- not useful to other contributors, not
+# part of the maintained regression suite (unlike sweep-*.js/_verify_*.js,
+# which ARE committed). Added 2026-10-14 during the first push to a remote.
+apps/desktop/scripts/_probe_*.js
+apps/desktop/scripts/_repro_*.js
+apps/desktop/scripts/_debug_*.js
+apps/desktop/scripts/_adv_settings_probe.js
+apps/desktop/scripts/_fault-ws-entry.js
+apps/desktop/scripts/_sweeprun_logs/
+apps/desktop/scripts/sweep-*-debug*.js
+apps/desktop/scripts/sweep-*-results*.json
+apps/desktop/scripts/sweep-*.log
+apps/desktop/scripts/*.log
+apps/desktop/*.png
+apps/desktop/llamacpp-*-screens/
+/archive/
+apps/desktop/scripts/archive/
+apps/desktop/renderer/src/assets/sprites/archive/
+packages/ai-backend/.catalase_global_dev/
+packages/ai-backend/dist-mac/
+apps/desktop/dist-portable/
+apps/desktop/dist-mac/
+
+apps/desktop/main/build-info.json
+
+# Internal integration handover notes — not published
+docs/WEB_INTEGRATION.md
+
+# Remove irrelevant files from release/
+release/RELEASE_NOTES_0.0.6-alpha.2.md
+release/FEATURE_SUMMARY_0.0.6-alpha.2.md
+release/public-exclude.txt
+release/publish-public.sh
+
+# Credential and signing-key files. release/public-exclude.txt relies on these
+# being ignored here too, so one can never be committed by accident.
+*.pfx
+*.p12
+*.pem
+*.key
+*.keystore
+*.jks
+*.mobileprovision
+*.provisionprofile
+.env
+.env.*
+*.secret
+*.secrets

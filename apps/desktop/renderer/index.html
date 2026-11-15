@@ -1,0 +1,1234 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <!--
+    Content-Security-Policy: the backstop if a file/branch/model name ever
+    reaches innerHTML unescaped again -- injected markup can't run script
+    (no inline scripts or on*= handlers; script only from the app bundle).
+    style-src keeps 'unsafe-inline': Monaco injects <style> tags and the UI
+    uses style="" attributes throughout. 'wasm-unsafe-eval' is for pdf.js's
+    image decoders. frame-src stays open to http(s)/file: the Browser tab's
+    sandboxed iframe is a general-purpose browser. connect-src: the backend,
+    the preview server (random loopback port), and the portal endpoints.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: http: https:; font-src 'self' data:; media-src 'self' data: blob: file:; connect-src 'self' data: blob: http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https://portal.catalase.dev; frame-src 'self' http: https: file: about:; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <title>Catalase</title>
+  <style>
+    /* App-wide theme tokens. The Settings "Theme" dropdown used to only
+       call monaco.editor.setTheme(), which recolors the code editor pane
+       alone — every other panel (sidebar, chat, tabs, terminal, toasts,
+       settings/marketplace overlays) was a single hardcoded dark
+       stylesheet with no light variant, so picking "Light" or "High
+       Contrast" visibly changed nothing outside the editor. Fixed by
+       routing every color below through these variables and toggling
+       body[data-theme] in main.js's onEditorPrefsChanged alongside the
+       existing monaco.editor.setTheme() call, so both switch together. */
+    :root {
+      /* OBSOLETE and kept only as a safety default: used to offset content
+         below the old position:fixed floating toolbar. The toolbar is now
+         an in-flow bar owning its own row (see #global-toolbar), so nothing
+         needs magical clearance anymore and nothing can overlap it. */
+      --global-toolbar-clearance: 0px;
+      /* neoPOP-inspired dark palette (see docs/STYLE_GUIDE.md) — CRED's
+         Pop Black background + Poli Purple accent, adapted for IDE density:
+         palette/elevation/typography borrowed, but hard shadows are scoped
+         to primary buttons/cards only (not every row) so a screen full of
+         small controls doesn't visually vibrate. */
+      --bg: #0d0d0d;
+      --bg-raised: #151515;
+      --bg-input: #1a1a1a;
+      --bg-hover: #202020;
+      --bg-hover-strong: #292929;
+      --bg-row-alt: #131313;
+      --border: #2a2a2a; /* decorative hairline only -- 1.35:1, never the sole affordance for anything meaningful */
+      --border-strong: #707070; /* was #3d3d3d (1.79:1, failed its own 3:1 non-text floor) -- now 3.9:1 on bg, 3.5:1 on bg-input */
+      --border-subtle: #1f1f1f;
+      --text: #e8e8e8;
+      --text-bright: #fff;
+      --text-muted: #a3a3a3;
+      --text-dim: #959595; /* was #7a7a7a (4.05:1 on bg-input, failed AA there) -- now 6.5:1 on bg, 5.8:1 on bg-input */
+      --text-faint: #6e6e6e; /* was #565656 (2.65:1, unreadable) -- disabled-only so WCAG-exempt, raised to 3.8:1 anyway */
+      --text-label: #cfcfcf;
+      --accent: #dc3340; /* was #e23744 (white-on-it 4.32:1, just under 4.5 for button labels) */
+      --accent-text: #fff;
+      --accent-soft: #ff9ba0;
+      --accent-soft-hover: #ffb3b7;
+      --brand: #ffb020;
+      --brand-text: #0d0d0d;
+      --danger: #ff4d4d;
+      --danger-text: #ff8f8f;
+      --danger-bright: #ff6b6b;
+      --success: #3ddc84;
+      --success-text: #7fe8ac;
+      --warning: #ff8744;
+      --warning-strong: #ff8744;
+      --warning-text: #ffb385;
+      --info: #7ec8e3;
+      --info-bg: #142a38;
+      --info-border: #2c5670;
+      --warning-bg: #3a2612;
+      --warning-border: #6b4322;
+      --danger-bg: #3a1414;
+      --danger-border: #6b2c2c;
+      --shadow: rgba(0,0,0,0.5);
+      --shadow-hard: #000000;
+      --shadow-hard-soft: rgba(0,0,0,0.55);
+      --overlay-scrim: rgba(0,0,0,0.6);
+      /* Disabled-control pairing: a background+text pair guaranteed
+         readable specifically for a disabled/inert button, independent of
+         --border-strong (which is a bright cyan in the HC theme -- pairing
+         it with --text-bright there measured only 1.99:1, still below the
+         3:1 UI-component floor, unlike the dark/light themes where that
+         pairing happens to clear 10+:1). Found via a pixel-level contrast
+         sweep across all 3 themes. */
+      --disabled-bg: #3d3d3d;
+      --disabled-text: #9a9a9a;
+      --radius-sm: 6px;
+      --radius-lg: 10px;
+      /* No remote font load (Google Fonts etc.) -- Catalase must render
+         correctly fully offline. "Segoe UI Variable"/"Segoe UI" cover
+         Windows well; the stack degrades gracefully elsewhere. */
+      --font-ui: "Segoe UI Variable", "Segoe UI", -apple-system, sans-serif;
+    }
+    /* High Contrast: WCAG-driven pure black/white/yellow, matching the
+       spirit of Monaco's own hc-black theme rather than inventing an
+       unrelated palette. */
+    body[data-theme="hc-black"] {
+      --bg: #000; --bg-raised: #000; --bg-input: #000; --bg-hover: #1a1a1a; --bg-hover-strong: #2a2a2a; --bg-row-alt: #0a0a0a;
+      --border: #6fc3df; --border-strong: #6fc3df; --border-subtle: #3a3a3a;
+      --text: #fff; --text-bright: #fff; --text-muted: #eee; --text-dim: #ccc; --text-faint: #aaa; --text-label: #fff;
+      --accent: #1aebff; --accent-text: #000; --accent-soft: #3ff; --accent-soft-hover: #6ff;
+      --danger: #f48771; --danger-text: #f48771; --danger-bright: #ff5f5f;
+      --success: #89d185; --success-text: #89d185;
+      --warning: #ffd700; --warning-strong: #ffd700; --warning-text: #ffd700;
+      --info: #75beff;
+      --info-bg: #001a2a; --info-border: #3ff;
+      --warning-bg: #2a2200; --warning-border: #ffd700;
+      --danger-bg: #2a0a00; --danger-border: #f48771;
+      --shadow: rgba(0,0,0,0.7); --overlay-scrim: rgba(0,0,0,0.8);
+      /* --shadow-hard is inherited from :root as #000, but a black offset
+         shadow is invisible against this theme's pure-black --bg -- HC's
+         own border color (bright cyan) stays visible against black and
+         keeps the same WCAG-driven "everything must be visibly outlined"
+         spirit as the rest of this theme block. */
+      --shadow-hard: #6fc3df; --shadow-hard-soft: #6fc3df;
+      /* See --disabled-bg/--disabled-text comment in :root -- this theme's
+         --border-strong is a bright cyan, so pairing it with --text-bright
+         (as dark/light happen to do safely) only clears 1.99:1 here. */
+      --disabled-bg: #2a2a2a; --disabled-text: #ffffff;
+    }
+    body[data-theme="vs"] {
+      --bg: #faf9f7; --bg-raised: #ffffff; --bg-input: #ffffff; --bg-hover: #f0eeea; --bg-hover-strong: #e4e1db; --bg-row-alt: #f5f3ef;
+      --border: #e4e2de; --border-strong: #8a8680; --border-subtle: #ececE7; /* border-strong was #cfccc6 (1.52:1, failed 3:1) -- now 3.4-3.6:1 */
+      --text: #151515; --text-bright: #000; --text-muted: #5c5a56; --text-dim: #6b6862; --text-faint: #817d75; --text-label: #3a3835; /* text-dim was #78756f (4.36:1, marginal); text-faint was #99968f (2.81:1, unreadable) */
+      --accent: #c81f30; --accent-text: #fff; --accent-soft: #c81f30; --accent-soft-hover: #96121f;
+      --brand: #a67c00; --brand-text: #0d0d0d;
+      --danger: #d63b3b; --danger-text: #b8281f; --danger-bright: #c92a2a;
+      --success: #1f9d58; --success-text: #17803f;
+      --warning: #cc6a1e; --warning-strong: #cc6a1e; --warning-text: #965012;
+      --info: #0b63c5;
+      --info-bg: #e6f2fb; --info-border: #b7d9f2;
+      --warning-bg: #fbf2df; --warning-border: #e0c88a;
+      --danger-bg: #fbe6e6; --danger-border: #eab3b3;
+      --shadow: rgba(20,15,10,0.12); --shadow-hard: #151515; --shadow-hard-soft: rgba(20,15,10,0.3); --overlay-scrim: rgba(20,15,10,0.35);
+      --disabled-bg: #cfccc6; --disabled-text: #5c5a56;
+    }
+    html, body { height: 100%; margin: 0; padding: 0; }
+    /* neoPOP-style primary action treatment (see docs/STYLE_GUIDE.md): a
+       flat, non-blurred offset shadow that presses flush on click, applied
+       to primary CTAs only (Open Folder, chat Send, onboarding's Get
+       Started, etc.) -- not to dense small controls like tree rows or tab
+       close buttons, which stay flat so a screen full of tiny elements
+       doesn't visually vibrate.
+       Shadow uses --shadow-hard-soft (a low-opacity black), not solid
+       --shadow-hard, and a 2px offset, not 3px: at real button scale (28px
+       tall, packed next to other controls) a solid-black 3px offset reads
+       as a heavy smudge rather than a crisp accent -- confirmed against a
+       real screenshot, not just a stylistic guess. CRED's own neoPOP uses
+       solid hard shadows on large hero cards; dialed back here for small
+       dense UI controls. */
+    .btn-primary {
+      background: var(--accent); border: 1px solid var(--border-strong); color: var(--accent-text);
+      border-radius: var(--radius-sm); cursor: pointer; font-weight: 600;
+      box-shadow: 2px 2px 0 var(--shadow-hard-soft);
+      transform: translate(0, 0);
+      transition: transform 0.1s ease, box-shadow 0.1s ease;
+    }
+    .btn-primary:hover:not(:disabled) { filter: brightness(1.1); }
+    .btn-primary:active:not(:disabled) { transform: translate(1px, 1px); box-shadow: 1px 1px 0 var(--shadow-hard-soft); }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; box-shadow: none; transform: none; }
+    /* Toolbar icon buttons: square, flat (not neoPOP-shadowed -- five of
+       these sit in a tight row and a hard-shadow treatment on each would
+       be busy), icon + label with the icon re-themed via currentColor. */
+    .icon-btn { display: inline-flex; align-items: center; gap: 6px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 5px 9px; cursor: pointer; font-size: 12px; white-space: nowrap; font-family: inherit; }
+    .icon-btn:hover { background: var(--bg-hover-strong); }
+    .icon-btn .btn-icon { display: inline-flex; align-items: center; line-height: 0; }
+    .icon-btn .btn-icon svg { display: block; }
+    /* 3-way view-mode switch: a bordered group wrapping 3 .icon-btn's
+       (reusing that class rather than a parallel button style), with the
+       active one filled via aria-checked -- no segmented-control pattern
+       existed in this codebase before this feature. */
+    .view-mode-group { display: flex; gap: 2px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 2px; margin-right: 4px; }
+    .view-mode-btn { border: none; background: transparent; }
+    .view-mode-btn:hover { background: var(--bg-hover-strong); }
+    .view-mode-btn[aria-checked="true"] { background: var(--accent); color: var(--accent-text); }
+    .view-mode-btn[aria-checked="true"]:hover { background: var(--accent); }
+    /* Zen's one guaranteed way out -- fixed so it survives #global-toolbar
+       (which normally hosts the view-mode switcher itself) being hidden.
+       z-index 21: one above the app's documented overlay z-index of 20, so
+       it stays clickable even if an overlay somehow renders at the same
+       time. */
+    .zen-exit-btn { position: fixed; top: 8px; right: 8px; z-index: 21; }
+    /* Author `display` (.icon-btn's inline-flex) beats the UA [hidden] rule, so
+       without this the Exit-focus button showed in every mode, on top of the toolbar. */
+    .zen-exit-btn[hidden] { display: none; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    /* App-wide scrollbars: the classic Windows Chromium scrollbar (with its
+       prominent ▲▼ arrow buttons) rendered inside the 1-row chat input and
+       every other pane looked like broken controls, not scrollbars (user
+       screenshot, 2026-09-11). Thin themed bar, no arrow buttons, in every
+       theme via the border tokens. */
+    * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-button { display: none; }
+    ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 5px; border: 2px solid transparent; background-clip: content-box; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); background-clip: content-box; border: 2px solid transparent; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-corner { background: transparent; }
+    /* body is a column: #global-toolbar owns the top row (in-flow, no
+       floating), #content-row holds the three app panels. */
+    body { background: var(--bg); display: flex; flex-direction: column; font-family: var(--font-ui); color: var(--text); }
+    #content-row { flex: 1 1 auto; display: flex; flex-direction: row; min-height: 0; width: 100%; }
+    .resize-handle { flex: 0 0 auto; background: transparent; position: relative; z-index: 5; }
+    .resize-handle-horizontal { width: 4px; cursor: col-resize; }
+    .resize-handle-vertical { height: 4px; cursor: row-resize; }
+    .resize-handle:hover, body.resizing-horizontal .resize-handle-horizontal, body.resizing-vertical .resize-handle-vertical { background: var(--accent); }
+    /* Wider invisible hit area than the visible 4px line — a 4px target is
+       hard to grab precisely, especially at typical trackpad precision. */
+    .resize-handle-horizontal::before { content: ''; position: absolute; top: 0; bottom: 0; left: -3px; right: -3px; }
+    .resize-handle-vertical::before { content: ''; position: absolute; left: 0; right: 0; top: -3px; bottom: -3px; }
+    /* Drag-to-any-position reordering (panelOrder.js) can legitimately land
+       two independent dedicated handles flush against each other with no
+       panel content between them (e.g. main-column's own edge handle next
+       to chat-sidebar's edge handle) -- their 3px hit-area extensions above
+       then overlap, and the later-painted handle wins every hit-test,
+       leaving the earlier handle's mouse drag dead (keyboard resize still
+       works, since that doesn't hit-test). resizablePanels.js detects this
+       geometrically and adds these modifier classes so each handle pulls
+       its hit-area back to the shared side instead of both claiming it. */
+    .resize-handle-horizontal.resize-handle-tight-end::before { right: 0; }
+    .resize-handle-horizontal.resize-handle-tight-start::before { left: 0; }
+    /* While actively dragging, prevent text selection and force the resize
+       cursor everywhere — without this, a fast drag can leave the pointer
+       cursor flickering between the handle's cursor and whatever is under
+       it (e.g. text in the editor), and fast movement can select text. */
+    body.resizing-horizontal, body.resizing-horizontal * { cursor: col-resize !important; user-select: none !important; }
+    body.resizing-vertical, body.resizing-vertical * { cursor: row-resize !important; user-select: none !important; }
+
+    #left-sidebar { width: 240px; flex: 0 0 240px; height: 100%; border-right: 1px solid var(--border); display: flex; flex-direction: column; color: var(--text); }
+    #file-tree-sidebar { flex: 1 1 40%; overflow-y: auto; min-height: 60px; border-bottom: 1px solid var(--border); }
+    /* min-height (not min-height:0) matters here specifically: Agent
+       Activity accumulates one entry per chat/agent turn for the life of
+       the session and never prunes below ~50 entries (activityLog.js), so
+       its rendered content height keeps growing well past any one-time
+       layout guess. flex:0 0 auto + max-height:40% on that panel below
+       does NOT reliably resolve against the flex container in every case
+       (percentage max-height on an auto-basis flex item is inconsistent
+       across engines) -- with min-height:0 here, THIS panel was the one
+       that lost the space fight and got squeezed to near-zero, while its
+       content (in particular #git-refresh-btn, a normal-flow child) kept
+       rendering at its natural position outside the collapsed parent box,
+       landing UNDER the now-taller Activity panel and silently eating its
+       clicks. Found via a real multi-step session that opened diffs,
+       switched branches, and ran one chat turn before Source Control
+       became unusable (2026-09-11). A concrete floor here guarantees this
+       panel is always genuinely clickable, however long the session runs. */
+    #git-panel-sidebar { flex: 1 1 35%; overflow-y: auto; min-height: 120px; position: relative; border-bottom: 1px solid var(--border); }
+    /* max-height bounds only the auto-sized not-yet-dragged state. A real
+       drag splitter now sits between this panel and #git-panel-sidebar
+       (resizablePanels.js makeSplitResizable), and once a split is applied
+       the splitter itself drops this cap — flex-grow and max-height would
+       otherwise fight, making the boundary jump mid-drag. */
+    /* min-height mirrors #git-panel-sidebar's own floor above -- a real CSS
+       floor the browser's layout engine enforces natively, instead of
+       relying solely on JS-computed clamping in resizablePanels.js (bug
+       found live: an extreme drag on the git<->activity splitter could
+       still squeeze this panel below any JS-intended floor, since flexbox's
+       own flex-shrink redistribution among the 3 stacked siblings in
+       #left-sidebar happens independently of a JS snapshot taken at
+       drag-start -- a real CSS min-height is enforced continuously by the
+       browser itself, not recomputed once per mousemove). */
+    #activity-dashboard-host { flex: 0 1 auto; max-height: 40%; min-height: 80px; overflow-y: auto; }
+    /* min-width guards against the editor being squeezed out of existence:
+       the left sidebar (240px) and chat sidebar (320px, user-resizable) are
+       both fixed-basis, and with `min-width: 0` this column would shrink to
+       literally 0px on a narrower window -- no editor, and the restore banner
+       inside it overflowing sideways under the chat sidebar, where it stole
+       that sidebar's clicks. 320px keeps a usable editor; below that the
+       window scrolls rather than collapsing a whole pane. */
+    #main-column { flex: 1 1 auto; height: 100%; display: flex; flex-direction: column; min-width: 240px; }
+    /* Without an explicit flex basis this host collapsed to width:0 inside the
+       flex column, letting the banner inside it overflow sideways and render
+       underneath the chat sidebar -- where the sidebar then intercepted every
+       click meant for the banner's own Resume/Dismiss buttons. */
+    #vcm-restore-banner-host { flex: 0 0 auto; width: 100%; }
+    .editor-tabs-row { flex: 0 0 auto; display: flex; align-items: center; background: var(--bg-raised); border-bottom: 1px solid var(--border); }
+    #editor-tabs { flex: 1 1 auto; display: flex; overflow-x: auto; min-width: 0; }
+    #open-browser-tab-btn { flex: 0 0 auto; margin: 2px 4px; border: none; background: transparent; }
+    #editor { flex: 1 1 auto; min-height: 0; }
+    #editor.editor-hidden { display: none; }
+
+    /* Built-in preview (browser/markdown/PDF/image tabs, 1.0.22) -- occupies
+       the same slot #editor normally does; tabs.js toggles which is visible.
+       Kept as a sibling (not swapped into #editor) so Monaco's own instance
+       is never destroyed/recreated, matching the existing single-editor-
+       instance pattern the rest of tabs.js already relies on. */
+    #preview-host { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+    #preview-host.preview-hidden { display: none; }
+    #preview-toolbar { flex: 0 0 auto; display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-bottom: 1px solid var(--border); background: var(--bg-raised); }
+    #preview-url { flex: 1 1 auto; font: inherit; font-size: 12px; padding: 4px 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg-input); color: var(--text); }
+    .preview-tool-btn { flex: 0 0 auto; font: inherit; padding: 3px 8px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg-input); color: var(--text); cursor: pointer; }
+    .preview-tool-btn:hover { background: var(--bg-hover-strong); }
+    #preview-content { flex: 1 1 auto; min-height: 0; overflow: auto; }
+    #preview-content iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+    .preview-doc-body { padding: 16px 20px; max-width: 900px; margin: 0 auto; line-height: 1.6; color: var(--text); }
+    .preview-doc-body img { max-width: 100%; }
+    .preview-doc-body pre { background: var(--bg-input); padding: 10px 12px; border-radius: var(--radius-sm); overflow-x: auto; }
+    .preview-doc-body code { background: var(--bg-input); padding: 1px 4px; border-radius: 3px; font-family: var(--font-mono, monospace); }
+    .preview-doc-body pre code { background: none; padding: 0; }
+    .preview-doc-body table { border-collapse: collapse; }
+    .preview-doc-body th, .preview-doc-body td { border: 1px solid var(--border); padding: 4px 10px; }
+    .preview-image-view { display: flex; align-items: center; justify-content: center; height: 100%; padding: 16px; box-sizing: border-box; }
+    .preview-image-view img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .preview-error { padding: 20px; color: var(--text-muted); }
+    .preview-xlsx-tabs { display: flex; gap: 4px; padding: 8px 20px 0; flex-wrap: wrap; }
+    .preview-xlsx-tab { background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-sm) var(--radius-sm) 0 0; color: var(--text-muted); padding: 4px 12px; font-size: 12px; cursor: pointer; }
+    .preview-xlsx-tab-active { background: var(--bg); color: var(--text); border-bottom-color: var(--bg); font-weight: 600; }
+    .preview-xlsx-table table { font-size: 12px; }
+    .preview-xlsx-table td, .preview-xlsx-table th { white-space: nowrap; }
+    .preview-pptx-notice { padding: 10px 20px; font-size: 12px; font-style: italic; }
+    .preview-pptx-slide { max-width: 900px; margin: 0 auto 16px; padding: 14px 20px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-input); }
+    .preview-pptx-slide-num { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 6px; }
+    .preview-pptx-slide-text { white-space: pre-wrap; font-family: inherit; margin: 0; color: var(--text); }
+    #terminal-panel { flex: 0 0 220px; border-top: 1px solid var(--border); padding: 4px; box-sizing: border-box; display: flex; flex-direction: column; min-height: 0; }
+    .terminal-wrapper { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+    .terminal-prompt-banner { background: var(--warning-bg); color: var(--warning); border: 1px solid var(--warning-border); border-radius: var(--radius-sm); padding: 4px 8px; font-size: 12px; margin-bottom: 4px; flex: 0 0 auto; }
+    /* This banner renders at the very top of #main-column, in the same band
+       as #global-toolbar (position:fixed, top:6px, height ~25px). Its
+       Resume/Dismiss buttons therefore sit underneath the toolbar buttons.
+
+       This used to be fought with z-index (banner 15 vs toolbar 10), but that
+       only chooses WHICH element is broken: putting the banner on top made
+       its own buttons clickable while silently swallowing every click meant
+       for the toolbar behind it. Playwright caught the consequence -- the
+       Agent Office and Move-chat buttons were unclickable whenever a banner
+       was visible, with the banner's buttons named as the interceptor.
+
+       Fixed by not sharing the band at all: margin-top pushes the banner's
+       whole row clear of the toolbar, so neither can intercept the other's
+       clicks. Robust in a way padding-right was not -- it does not depend on
+       how many toolbar buttons there are or how wide their labels render. */
+    .vcm-restore-banner { position: relative; display: flex; align-items: center; gap: 8px; background: var(--info-bg); color: var(--info); border-bottom: 1px solid var(--info-border); padding: 6px 10px; font-size: 12px; }
+    /* The class rule above's `display: flex` (author stylesheet) otherwise
+       beats the UA stylesheet's `[hidden] { display: none }` -- author
+       styles always win over UA defaults regardless of matching specificity
+       -- so the element's `hidden` DOM property/attribute was being silently
+       ignored and this banner rendered as a permanent empty strip (with live
+       Resume/Dismiss buttons) on every launch, snapshot or not. Found via a
+       real-app VCM network-boundary sweep, 2026-09-11 (scenario #605). */
+    .vcm-restore-banner[hidden] { display: none; }
+    .vcm-restore-banner span { flex: 1; }
+    .vcm-restore-banner button { background: var(--accent); border: none; color: var(--accent-text); padding: 3px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; }
+    /* color: var(--info) (not the inherited --accent-text/white) -- this
+       button sits transparent over the banner's own --info-bg, and white
+       text there is unreadable in the Light theme (ratio 1.14:1, found via
+       a pixel-level contrast sweep). --info is the same color already used
+       for this banner's own label text, so it's guaranteed to read against
+       --info-bg in every theme. */
+    #vcm-restore-dismiss-btn { background: transparent; border: 1px solid var(--border-strong); color: var(--info); }
+
+    /* Same reasoning as .vcm-restore-banner above: this sits at the top of the
+       chat sidebar, directly under the floating toolbar. */
+    .chat-session-restore-banner { position: relative; display: flex; align-items: center; gap: 8px; background: var(--info-bg); color: var(--info); border-bottom: 1px solid var(--info-border); padding: 6px 10px; font-size: 12px; }
+    /* Same author-vs-UA-stylesheet bug as .vcm-restore-banner above -- see
+       that rule's comment. */
+    .chat-session-restore-banner[hidden] { display: none; }
+    .chat-session-restore-banner span { flex: 1; }
+    .chat-session-restore-banner button { background: var(--accent); border: none; color: var(--accent-text); padding: 3px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; }
+    /* Same fix as #vcm-restore-dismiss-btn above -- see that comment. */
+    #chat-session-restore-dismiss-btn { background: transparent; border: 1px solid var(--border-strong); color: var(--info); }
+
+    .activity-dashboard { display: flex; flex-direction: column; font-size: 11px; }
+    .activity-dashboard-header { display: flex; align-items: center; gap: 6px; padding: 6px 8px; cursor: pointer; background: var(--bg-raised); border-top: 1px solid var(--border); user-select: none; }
+    .activity-dashboard-header:hover { background: var(--bg-hover); }
+    .activity-dashboard-header span:nth-child(2) { flex: 1; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; color: var(--text-label); }
+    .activity-dashboard-count { background: var(--accent); color: var(--accent-text); border-radius: 8px; padding: 1px 6px; font-size: 10px; }
+    .activity-dashboard-body { padding: 4px 0; }
+    .activity-section { margin-bottom: 4px; }
+    .activity-section-title { padding: 4px 8px 2px; color: var(--text-dim); font-size: 9px; text-transform: uppercase; letter-spacing: 0.04em; }
+    .activity-section:has(.activity-list:empty) { display: none; }
+    .activity-list { list-style: none; margin: 0; padding: 0; }
+    .activity-entry { padding: 4px 8px; border-bottom: 1px solid var(--border-subtle); }
+    .activity-entry-row { display: flex; align-items: center; gap: 4px; }
+    .activity-entry-icon { font-size: 10px; }
+    .activity-entry-kind { color: var(--text-muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .activity-entry-time { color: var(--text-faint); font-size: 10px; }
+    .activity-entry-label { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+    .activity-entry-detail { color: var(--text-dim); font-size: 10px; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .activity-entry-failed .activity-entry-icon { color: var(--danger-bright); }
+    .activity-entry-done .activity-entry-icon { color: var(--success); }
+    .activity-entry-running .activity-entry-icon { color: var(--warning); }
+    .activity-entry-scheduled .activity-entry-icon { color: var(--info); }
+    .activity-progress-bar { height: 2px; background: var(--border); border-radius: 1px; margin-top: 3px; overflow: hidden; }
+    .activity-progress-fill { height: 100%; background: var(--accent); transition: width 0.3s ease; }
+    .terminal-xterm-host { flex: 1 1 auto; min-height: 0; }
+    /* padding-top clears the fixed-position toolbar buttons (Settings/
+       Marketplace/Conversations/Agent/Move chat, all `position: fixed; top:
+       6px` in the window's top-right corner -- see their rules below).
+       Those buttons float independently of normal document flow, so
+       without this the sidebar's own "CHAT" title and MODEL selector start
+       at the very top of the sidebar and render directly underneath the
+       buttons instead of below them -- reported live as the toolbar
+       visibly overlapping the MODEL dropdown. 40px covers the buttons'
+       ~6px top offset + ~28px height + a few px of clearance. */
+    #chat-sidebar { width: 320px; flex: 0 0 320px; height: 100%; border-left: 1px solid var(--border); box-sizing: border-box; }
+    /* Panel ordering (left-sidebar/chat-sidebar/main-column left-to-right
+       position) is now driven entirely by panelOrder.js writing each
+       panel's `style.order` directly -- see main.js's DEFAULT_PANEL_ORDER
+       and applyOrder() call. This replaced an earlier `data-chat-layout`/
+       `data-chat-position` attribute-pair driving ~6 combinatorial CSS
+       `order` rules here, which didn't scale once true drag-to-any-position
+       reordering (not just a binary chat/left-sidebar swap) was needed.
+       resizablePanels.js's drag math is unaffected either way -- it's
+       driven purely by the `invert` flag, never by visual/CSS order. */
+    /* #chat-position-toggle styling now lives in the shared .icon-btn rule above. */
+
+    .file-tree-header { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-bottom: 1px solid var(--border); font-size: 11px; }
+    /* The New file / New folder buttons used to sit directly in this column
+       flex container, so each stretched to full sidebar width and read as
+       two giant unlabeled empty bars (user screenshot, 2026-09-11). A
+       horizontal row with icon+text labels keeps them compact and legible. */
+    .file-tree-header-actions { display: flex; gap: 6px; }
+    .file-tree-header-actions .icon-btn { flex: 1; justify-content: center; padding: 5px 6px; font-size: 11px; }
+    #file-tree-root-label { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #file-tree-open-btn { padding: 5px 10px; font-size: 11px; }
+    .file-tree-body { padding: 4px 0; }
+    .file-tree-list { list-style: none; margin: 0; padding: 0; }
+    .file-tree-entry { display: flex; align-items: center; gap: 4px; padding: 2px 8px; cursor: pointer; font-size: 12px; white-space: nowrap; }
+    .file-tree-entry:hover { background: var(--bg-hover); }
+    .file-tree-name { overflow: hidden; text-overflow: ellipsis; }
+    .file-tree-status { margin-left: auto; font-weight: bold; font-size: 10px; width: 12px; text-align: center; }
+    .file-tree-entry.git-modified .file-tree-status { color: var(--warning); }
+    .file-tree-entry.git-untracked .file-tree-status { color: var(--success-text); }
+    .file-tree-entry.git-staged .file-tree-status { color: var(--success); }
+    .file-tree-error { padding: 6px 8px; color: var(--danger-bright); font-size: 11px; }
+
+    .editor-tab { display: flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 12px; color: var(--text-muted); border-right: 1px solid var(--border); cursor: pointer; white-space: nowrap; }
+    .editor-tab.active { color: var(--text-bright); background: var(--bg); }
+    .editor-tab-close { opacity: 0.6; padding: 0 2px; }
+    .editor-tab-close:hover { opacity: 1; }
+
+    .chat-panel { display: flex; flex-direction: column; height: 100%; color: var(--text); position: relative; }
+    .chat-messages { flex: 1 1 auto; overflow-y: auto; padding: 8px; }
+    .chat-bubble { margin: 6px 0; padding: 8px 10px; border-radius: 6px; font-size: 13px; white-space: pre-wrap; word-break: break-word; max-width: min(720px, 90%); }
+    .chat-bubble-user { background: var(--accent); align-self: flex-end; position: relative; }
+    .chat-bubble-assistant { background: var(--bg-input); }
+    .chat-checkpoint-actions { display: flex; gap: 4px; margin-top: 6px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, var(--accent-text) 25%, transparent); }
+    .chat-checkpoint-actions button { background: color-mix(in srgb, var(--accent-text) 15%, transparent); border: 1px solid color-mix(in srgb, var(--accent-text) 30%, transparent); color: var(--accent-text); border-radius: var(--radius-sm); padding: 2px 8px; font-size: 11px; cursor: pointer; }
+    .chat-checkpoint-actions button:hover { background: color-mix(in srgb, var(--accent-text) 25%, transparent); }
+    .chat-checkpoint-summary { font-style: italic; color: var(--text-dim); font-size: 12px; }
+    .chat-bubble-side-question { border: 1px dashed var(--warning-strong); background: color-mix(in srgb, var(--warning) 20%, var(--bg-input)); }
+    .chat-file-link { color: var(--accent-soft); text-decoration: underline; cursor: pointer; }
+    .chat-file-link:hover { color: var(--accent-soft-hover); }
+    /* Status ("connecting…"/"thinking…"/"connected") now sits BELOW the
+       input form, not squeezed between messages and input with no room to
+       breathe (real user complaint, screenshot showed "connected" jammed
+       directly above a bottom-most input row with zero padding). Input
+       form is no longer the last element in the panel, so it gets its own
+       bottom padding instead of running flush to the panel's edge. */
+    /* The composer is a visible card (2026-10-24, user request: the input
+       area blended into the panel). Strong border + raised background make
+       its edges obvious in every theme; the accent ring shows focus. Its top
+       edge and two top corners are drag grips (see chatPanel.js) that set the
+       input's height -- width follows the panel, so the corners only move
+       vertically. */
+    .chat-input-form { position: relative; display: flex; padding: 10px 10px 8px; margin: 10px 10px 0; gap: 4px; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-raised); box-shadow: 0 1px 4px var(--shadow); align-items: flex-end; transition: border-color 0.15s, box-shadow 0.15s; }
+    .chat-input-form:focus-within { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+    .chat-input-grip { position: absolute; z-index: 3; touch-action: none; }
+    .chat-input-grip-top { left: 16px; right: 16px; top: -5px; height: 10px; cursor: row-resize; }
+    .chat-input-grip-top::after { content: ''; position: absolute; left: 50%; top: 3px; width: 32px; height: 4px; margin-left: -16px; border-radius: 2px; background: var(--border-strong); opacity: 0.8; transition: background 0.15s, opacity 0.15s; }
+    .chat-input-grip-corner { top: -6px; width: 16px; height: 16px; }
+    .chat-input-grip-corner-left { left: -6px; cursor: nwse-resize; }
+    .chat-input-grip-corner-right { right: -6px; cursor: nesw-resize; }
+    .chat-input-grip:hover::after, .chat-input-grip:focus-visible::after, body.resizing-vertical .chat-input-grip-top::after { background: var(--accent); opacity: 1; }
+    .chat-input-grip:focus-visible { outline: none; }
+    /* Retro-character status icons (2026-09-18, real user request): the
+       plain-text status line gained a small animated emoji icon per app
+       state (connecting/thinking/agent-working/waiting-for-approval/etc.),
+       via an emoji-glyph + CSS-class-swap technique -- no image/gif
+       assets, consistent with the rest of this app. */
+    .chat-status { display: flex; align-items: center; gap: 4px; padding: 6px 12px 14px; font-size: 11px; color: var(--text-dim); }
+    .chat-status-icon { font-size: 13px; line-height: 1; display: inline-block; }
+    .chat-status-icon.chat-status-anim-pulse { animation: chat-status-pulse 1.2s ease-in-out infinite; }
+    .chat-status-icon.chat-status-anim-bounce { animation: chat-status-bounce 0.6s ease-in-out infinite; }
+    .chat-status-icon.chat-status-anim-flicker { animation: chat-status-flicker 1.6s steps(2, jump-none) infinite; }
+    .chat-status-icon.chat-status-anim-shake { animation: chat-status-shake 0.4s ease-in-out infinite; }
+    @keyframes chat-status-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+    @keyframes chat-status-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+    @keyframes chat-status-flicker { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+    @keyframes chat-status-shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+    .chat-input-form-disabled { opacity: 0.55; cursor: not-allowed; }
+    .chat-input-form-disabled textarea, .chat-input-form-disabled button { cursor: not-allowed; }
+    .chat-input-form-dragover { background: color-mix(in srgb, var(--accent) 12%, transparent); outline: 2px dashed var(--accent); outline-offset: -2px; }
+    .chat-input-form textarea { flex: 1; background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); padding: 6px; border-radius: var(--radius-sm); resize: none; font-family: inherit; font-size: 13px; line-height: 1.4; min-height: 32px; overflow-y: auto; }
+    .chat-input-form button { padding: 6px 10px; align-self: flex-end; }
+    #chat-attach-btn { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); padding: 6px; border-radius: var(--radius-sm); cursor: pointer; align-self: flex-end; line-height: 0; }
+    #chat-attach-btn:hover { background: var(--bg-hover-strong); }
+    .chat-attachments { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 8px 0; }
+    .chat-attachment-chip { display: flex; align-items: center; gap: 4px; background: var(--bg-input); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 2px 4px 2px 2px; font-size: 11px; color: var(--text-muted); }
+    .chat-attachment-thumb { width: 20px; height: 20px; object-fit: cover; border-radius: 2px; }
+    .chat-attachment-name { max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chat-attachment-remove { background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 13px; line-height: 1; padding: 0 2px; }
+    .chat-attachment-remove:hover { color: var(--danger-bright); }
+    .chat-bubble-attachments { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+    .chat-bubble-attachment-thumb { max-width: 120px; max-height: 120px; border-radius: var(--radius-sm); object-fit: cover; }
+    .chat-mention-popover { position: absolute; bottom: 52px; left: 8px; right: 8px; max-height: 160px; overflow-y: auto; background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); z-index: 30; box-shadow: 0 -4px 12px var(--shadow); }
+    .chat-mention-item { padding: 5px 8px; font-size: 12px; color: var(--text); cursor: pointer; }
+    .chat-mention-item:hover, .chat-mention-item.active { background: var(--accent); }
+
+    .chat-toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+
+    /* 💬 Default-chat context toggle (chatContext.js) — a compact pill at the
+       end of the model row. Global state is visually distinct (accent-tinted)
+       so a user who toggled "Default chat" with a project open can always see
+       it at a glance; the forced variant (no folder open — global is the only
+       context) renders muted and inert. */
+    .chat-context-toggle { margin-left: auto; flex: 0 0 auto; font: inherit; font-size: 11px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); cursor: pointer; white-space: nowrap; }
+    .chat-context-toggle:hover { background: var(--bg-hover-strong); }
+    .chat-context-toggle.chat-context-global { border-color: var(--accent-soft); color: var(--accent-soft); background: transparent; }
+    .chat-context-toggle.chat-context-forced { opacity: 0.55; cursor: default; }
+
+
+    .chat-agent-toggle { position: relative; display: flex; align-items: center; gap: 10px; padding: 6px 8px; font-size: 11px; color: var(--text-muted); border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+    .chat-agent-toggle label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .chat-agent-toggle input { cursor: pointer; }
+    /* #chat-agent-permission-mode's longest option ("Manual — every action
+       needs approval") is wide enough to overflow the 320px chat sidebar
+       by itself — a plain <select> in a flex row has no default min-width
+       constraint, so it refused to shrink and spilled ~177px past its own
+       parent's right edge, covering whatever sat next to the chat sidebar
+       (the file tree's Open Folder button, in the swapped "chat on left"
+       layout — confirmed via a real overlap repro). text-overflow:ellipsis
+       needs a hard max-width to have any effect; min-width:0 is the actual
+       fix that lets a flex child shrink below its content's natural size
+       at all. Found via building Go to Symbol's test setup (2026-09-11). */
+    #chat-agent-permission-mode { max-width: 100%; min-width: 0; flex: 1 1 auto; text-overflow: ellipsis; }
+    .chat-agent-toggle select { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); font-size: 11px; padding: 3px 4px; border-radius: var(--radius-sm); }
+    /* Unified Chat/Agent/Plan selector -- replaces a separate checkbox +
+       4-option permission dropdown. Given its own slightly larger size since
+       it's the single most consequential control in this row (plain-English
+       option text is intentionally longer than the old terse labels, so it
+       needs the room). */
+    .chat-mode-select { font-size: 12px; padding: 4px 6px; font-weight: 500; }
+    .chat-mode-help-btn { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--border-strong); background: var(--bg-input); color: var(--text-muted); font-size: 11px; line-height: 1; cursor: pointer; flex: 0 0 auto; }
+    .chat-mode-help-btn:hover { background: var(--bg-hover-strong); color: var(--text); }
+    .chat-mode-glossary-popover { position: absolute; z-index: 20; margin-top: 4px; width: 280px; background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); box-shadow: 0 4px 12px rgba(0,0,0,0.3); padding: 8px; font-size: 11px; color: var(--text); }
+    .chat-mode-glossary-row { padding: 4px 2px; line-height: 1.4; }
+    .chat-mode-glossary-row + .chat-mode-glossary-row { border-top: 1px solid var(--border); margin-top: 2px; }
+    /* Same dismissible-banner pattern as .chat-session-restore-banner,
+       shown once per browser profile the first time Agent/Plan is picked —
+       see maybeShowModeExplainer in chatPanel.js. */
+    .chat-mode-explainer-banner { display: flex; align-items: center; gap: 8px; background: var(--info-bg); color: var(--info); border-bottom: 1px solid var(--info-border); padding: 6px 10px; font-size: 12px; }
+    .chat-mode-explainer-banner span { flex: 1; }
+    .chat-mode-explainer-banner button { background: var(--accent); border: none; color: var(--accent-text); padding: 3px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; flex: 0 0 auto; }
+    .tool-call-auto-approved { font-size: 11px; color: var(--success-text); padding: 4px 0; }
+    .plan-card { margin: 8px; padding: 8px; border-radius: var(--radius-lg); background: var(--bg-raised); border: 1px solid var(--border-strong); }
+    .plan-card-header { font-size: 12px; color: var(--text); margin-bottom: 4px; }
+    .plan-card-text { margin: 6px 0; padding: 6px; background: var(--bg); border-radius: var(--radius-sm); font-size: 11px; color: var(--text-label); white-space: pre-wrap; max-height: 200px; overflow-y: auto; }
+    .plan-execute-btn { width: 100%; padding: 6px 8px; border-radius: var(--radius-sm); border: 1px solid var(--success); background: var(--bg-input); color: var(--text); cursor: pointer; font-size: 12px; }
+    .plan-execute-btn:hover { background: var(--bg-hover-strong); }
+    .tool-call-card { margin: 8px; padding: 8px; border-radius: var(--radius-lg); background: var(--bg-raised); border: 1px solid var(--border-strong); }
+    .tool-call-card.tool-call-risk-high { border-color: var(--danger); }
+    .tool-call-card-header { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text); }
+    .tool-call-risk-badge { color: var(--warning-strong); font-size: 11px; }
+    .tool-call-card-args { margin: 6px 0; padding: 6px; background: var(--bg); border-radius: var(--radius-sm); font-size: 11px; color: var(--text-label); overflow-x: auto; max-height: 120px; }
+    .tool-call-card-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: 11px; font-weight: 400; text-align: right; }
+    .tool-call-diff-editor { margin: 6px 0; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+    .tool-call-diff-truncated { margin: 2px 0 6px; font-size: 10px; color: var(--warning); }
+    .tool-call-card-actions { display: flex; gap: 6px; }
+    .tool-call-decision-btn { flex: 1; padding: 5px 8px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--bg-input); color: var(--text); cursor: pointer; font-size: 12px; }
+    .tool-call-decision-btn:hover:not(:disabled) { background: var(--bg-hover-strong); }
+    .tool-call-decision-btn:disabled { opacity: 0.5; cursor: default; }
+    .tool-call-decision-btn[data-decision="approve"] { border-color: var(--success); }
+    .tool-call-decision-btn[data-decision="reject"] { border-color: var(--danger); }
+    .tool-call-card-result { margin-top: 6px; padding: 6px; border-radius: var(--radius-sm); font-size: 11px; white-space: pre-wrap; max-height: 120px; overflow-y: auto; }
+    /* Restored-from-history tool call (renderHistoryToolTurn): a compact
+       clickable record of what a past agent turn did -- deliberately not a
+       live tool-call card, since those carry Accept/Reject controls that
+       would do nothing on replay. */
+    .chat-tool-history { margin: 4px 8px; padding: 4px 8px; border-radius: var(--radius-sm); background: var(--bg-raised); border: 1px solid var(--border); font-size: 11px; color: var(--text-dim); display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .chat-tool-history:hover { background: var(--bg-hover-strong); }
+    .chat-tool-history-failed { border-color: var(--danger); }
+    .chat-tool-history-name { font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chat-tool-history-status { margin-left: auto; flex: 0 0 auto; }
+    .chat-tool-history-detail { margin: 6px 0 0; padding: 6px; background: var(--bg); border-radius: var(--radius-sm); font-size: 10px; color: var(--text-label); white-space: pre-wrap; max-height: 140px; overflow-y: auto; flex-basis: 100%; }
+    .tool-call-result-ok { background: color-mix(in srgb, var(--success) 15%, transparent); color: var(--success-text); }
+    .tool-call-result-error { background: color-mix(in srgb, var(--danger) 15%, transparent); color: var(--danger-text); }
+    .tool-call-undo-btn { margin-top: 6px; width: 100%; padding: 5px 8px; border-radius: var(--radius-sm); border: 1px solid var(--warning-strong); background: var(--bg-input); color: var(--warning-text); cursor: pointer; font-size: 12px; }
+    .tool-call-undo-btn:hover:not(:disabled) { background: var(--bg-hover-strong); }
+    .tool-call-undo-btn:disabled { opacity: 0.6; cursor: default; }
+    .tool-call-undo-ok { border-color: var(--success); color: var(--success-text); }
+    .tool-call-undo-error { border-color: var(--danger); color: var(--danger-text); }
+    .model-selector { flex: 1; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 4px; font-size: 12px; }
+    .model-selector-label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.03em; white-space: nowrap; }
+    /* Tiered model picker (replaces the flat 100+-entry dropdown a fully
+       merged OpenRouter catalog produced -- reported live via screenshot).
+       The real <select> stays in the DOM (visually hidden) as the actual
+       form control /model slash-command and task-routing selectors read;
+       this button+popover is a pure presentation layer over it. */
+    .model-picker { position: relative; flex: 1; min-width: 0; }
+    .model-picker-select-native { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+    .model-picker-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 4px 8px; font-size: 12px; font-family: inherit; cursor: pointer; text-align: left; }
+    .model-picker-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .model-picker-btn-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .model-picker-btn-caret { flex: 0 0 auto; opacity: 0.7; font-size: 10px; }
+    .model-picker-popover { position: absolute; top: calc(100% + 4px); left: 0; right: 0; min-width: 280px; max-height: 380px; overflow-y: auto; background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); z-index: 40; box-shadow: 0 4px 16px var(--shadow); padding: 4px 0; }
+    .model-picker-tier-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 10px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-dim); background: none; border: none; width: 100%; cursor: pointer; font-family: inherit; }
+    .model-picker-tier-header:hover { color: var(--text); }
+    .model-picker-tier-header-caret { transition: transform 0.12s ease; }
+    .model-picker-tier-header[aria-expanded="false"] .model-picker-tier-header-caret { transform: rotate(-90deg); }
+    .model-picker-group-label { padding: 4px 10px 2px; font-size: 10px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.03em; }
+    .model-picker-row { display: flex; align-items: center; gap: 6px; width: 100%; padding: 5px 10px 5px 18px; background: none; border: none; color: var(--text); font-size: 12px; font-family: inherit; text-align: left; cursor: pointer; }
+    .model-picker-row:hover:not(:disabled) { background: var(--bg-hover); }
+    .model-picker-row.is-selected { background: var(--accent-soft); color: var(--accent-text); }
+    .model-picker-row:disabled { color: var(--disabled-text); cursor: default; }
+    .model-picker-row-lock { flex: 0 0 auto; font-size: 11px; opacity: 0.8; }
+    .model-picker-row-entitlement-chip { flex: 0 0 auto; font-size: 10px; padding: 1px 5px; border-radius: 3px; background: #f59e0b; color: #1c1917; font-weight: 600; margin-left: 4px; cursor: help; }
+    .chat-inject-chip { display: flex; align-items: center; gap: 6px; padding: 4px 10px; margin: 4px 8px; border-radius: 6px; font-size: 12px; background: var(--bg-tertiary, #2a2a2a); border: 1px solid var(--border-color, #3e3e42); color: var(--text-secondary, #aaa); }
+    .chat-inject-chip-pending { opacity: 0.7; }
+    .chat-inject-chip-delivered { border-color: #22c55e; color: var(--text-primary, #d4d4d4); }
+    .chat-inject-chip-delivered .chat-inject-chip-status { color: #22c55e; }
+    .chat-inject-chip-applied { border-color: #22c55e; color: var(--text-primary, #d4d4d4); }
+    .chat-inject-chip-applied .chat-inject-chip-status { color: #22c55e; font-weight: 600; }
+    .chat-inject-chip-label { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .entitlement-modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 9999; display: flex; align-items: center; justify-content: center; }
+    .entitlement-modal { background: var(--bg-secondary, #1e1e1e); border: 1px solid var(--border-color, #3e3e42); border-radius: 8px; padding: 24px; max-width: 380px; width: 90%; box-shadow: 0 8px 32px rgba(0,0,0,0.5); }
+    .entitlement-modal-title { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
+    .entitlement-modal-body { margin: 0 0 20px; font-size: 13px; line-height: 1.5; opacity: 0.85; white-space: pre-line; }
+    .entitlement-modal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .entitlement-modal-actions button { padding: 6px 14px; border-radius: 5px; font-size: 12px; cursor: pointer; border: 1px solid var(--border-color, #555); background: var(--bg-tertiary, #2d2d2d); color: inherit; }
+    .entitlement-modal-purchase { background: #f59e0b !important; color: #1c1917 !important; border-color: #d97706 !important; font-weight: 600; }
+    .entitlement-modal-cancel { opacity: 0.7; }
+    .model-picker-unlock-hint { padding: 4px 10px 8px 18px; font-size: 11px; color: var(--text-dim); }
+    .model-picker-unlock-hint a, .model-picker-unlock-link { color: var(--accent-soft); cursor: pointer; text-decoration: underline; background: none; border: none; font: inherit; padding: 0; }
+    .model-picker-empty { padding: 8px 10px; font-size: 11px; color: var(--text-dim); }
+
+    /* Small caps section title shown at the top of a panel that otherwise
+       had no visible name (Explorer, Chat, Terminal) -- every other panel
+       here already had one (Source Control, Agent Activity, Settings'
+       per-section headers, Marketplace). Kept visually light (not a full
+       .settings-header bar) since these panels are dense and a heavy title
+       bar would eat vertical space these already-tight sidebars can't spare. */
+    .panel-title { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-dim); padding: 6px 8px 2px; }
+    /* Drag-to-reorder (see panelOrder.js): a small grip glyph on each of the
+       3 top-level panels' header lets the user pick the panel up and drop
+       it in a different left-to-right position. .panel-title-row wraps the
+       grip + existing title so it doesn't disturb .panel-title's own
+       layout; #main-column has no title text of its own (it's just the
+       editor), so its row is grip-only. */
+    .panel-title-row { display: flex; align-items: center; gap: 4px; }
+    .panel-title-row .panel-title { padding-left: 0; }
+    .main-column-grip-row { padding: 4px 8px 0; }
+    .panel-drag-grip { cursor: grab; color: var(--text-dim); font-size: 12px; line-height: 1; padding: 2px 4px; user-select: none; border-radius: var(--radius-sm); }
+    .panel-drag-grip:hover { color: var(--text); background: var(--bg-hover); }
+    body.panel-reordering, body.panel-reordering .panel-drag-grip { cursor: grabbing; }
+    .panel-dragging { opacity: 0.4; }
+    .panel-drop-target { flex: 0 0 3px; background: var(--accent); align-self: stretch; }
+
+    .cost-meter { display: flex; align-items: center; gap: 4px; padding: 4px 8px; font-size: 11px; color: var(--text-muted); border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+    .cost-meter-amount { font-weight: 600; color: var(--text); }
+    .cost-meter-sep { color: var(--text-faint); }
+    .cost-meter-cap-input { width: 48px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: 3px; padding: 2px 4px; font-size: 11px; }
+    .cost-meter.cost-meter-warning .cost-meter-amount { color: var(--warning); }
+    .cost-meter.cost-meter-capped .cost-meter-amount { color: var(--danger-bright); }
+    .context-usage-meter { margin-left: auto; font-size: 10px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+    .context-usage-meter.context-usage-high { color: var(--warning); }
+
+    /* In-flow toolbar bar (see the markup comment above): owns its own row
+       at the top of the window, buttons right-aligned. Was position:fixed
+       floating over everything, which made overlap-with-underneath-content
+       structurally possible and caused repeated reported bugs. */
+    /* REAL BUG FOUND & FIXED (2026-09-18, user screenshot): at a narrower
+       window width, the toolbar's buttons (Move chat/Agent/Conversations/
+       Marketplace/Settings) ran off the right edge of the window with no
+       wrap/scroll/shrink -- "Marketplace" and "Settings" were pushed
+       entirely off-screen and unclickable. flex-wrap lets buttons that
+       don't fit drop to a second row instead of vanishing; nothing is ever
+       hidden or requires horizontal scrolling. */
+    #global-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; padding: 5px 8px; background: var(--bg); border-bottom: 1px solid var(--border); flex: 0 0 auto; }
+    /* #settings-toggle etc. styling now lives in the shared .icon-btn rule above. */
+
+    #settings-overlay { position: fixed; inset: 0; z-index: 20; pointer-events: none; }
+    .settings-panel { pointer-events: auto; position: absolute; top: 40px; right: 8px; width: 420px; max-height: 70vh; overflow-y: auto; background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); color: var(--text); box-shadow: 0 4px 16px var(--shadow); }
+
+    #session-history-overlay { position: fixed; inset: 0; z-index: 20; pointer-events: none; }
+    .session-history-panel { pointer-events: auto; position: absolute; top: 40px; right: 8px; width: 380px; max-height: 70vh; overflow-y: auto; background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); color: var(--text); box-shadow: 0 4px 16px var(--shadow); }
+    #session-history-search { flex: 1; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 5px 8px; font-size: 12px; }
+    #session-history-new-btn { background: var(--accent); border: none; color: var(--accent-text); padding: 5px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; white-space: nowrap; }
+    .session-history-archived-toggle { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); cursor: pointer; padding: 6px 0; }
+    .session-history-row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid var(--bg-input); cursor: pointer; }
+    .session-history-row:hover { background: var(--bg-hover); }
+    .session-history-row-active { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+    .session-history-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+    .session-history-time { font-size: 10px; color: var(--text-dim); white-space: nowrap; }
+    .session-history-archive-btn { background: none; border: 1px solid var(--border-strong); color: var(--text-muted); border-radius: var(--radius-sm); padding: 2px 6px; font-size: 10px; cursor: pointer; white-space: nowrap; }
+    .session-history-archive-btn:hover { background: var(--bg-hover-strong); }
+
+    /* REAL BUG FOUND & FIXED (2026-09-18): #marketplace-overlay:has(...)
+       flipped pointer-events to `auto` across its ENTIRE fixed, inset:0
+       (i.e. full-viewport) box while the Marketplace panel was open -- with
+       z-index:20 and #global-toolbar being a plain in-flow element with no
+       z-index of its own, that made the overlay intercept EVERY click
+       across the whole window, including the top-right toolbar buttons
+       (Settings/Agent Office/Conversations), while Marketplace was open.
+       Confirmed live: clicking #agent-office-toggle while Marketplace was
+       open timed out entirely with "#marketplace-overlay intercepts
+       pointer events". Fixed by starting the overlay's clickable region
+       below the toolbar's own height (40px, matching the clearance value
+       already used elsewhere for this exact toolbar) instead of the full
+       viewport, so the toolbar remains clickable no matter which overlay
+       panel is open -- the backdrop-click-to-close area just shrinks by
+       the toolbar's height, which is a strictly correct outcome anyway
+       since a click on the toolbar itself should never have been treated
+       as "clicking the backdrop" in the first place. */
+    #marketplace-overlay { position: fixed; top: 40px; left: 0; right: 0; bottom: 0; z-index: 20; pointer-events: none; }
+    #marketplace-overlay:has(.marketplace-panel:not([hidden])) { pointer-events: auto; }
+    .marketplace-panel { pointer-events: auto; position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 640px; max-width: 90vw; max-height: 80vh; overflow-y: auto; background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); color: var(--text); box-shadow: 0 4px 16px var(--shadow); }
+
+    /* Agent Office panel ("watch your AI agent like an employee",
+       inspired by pixel-agents) -- same centered-overlay pattern as
+       Marketplace above, the one existing precedent in this codebase for
+       a big, visual, non-text-dense panel. */
+    #agent-office-overlay { position: fixed; inset: 0; z-index: 20; pointer-events: none; }
+    /* Unlike Settings/Marketplace (true modals meant to block the app while
+       open), Agent Office is a "watch your agent work" live view the user
+       wants open *alongside* the rest of the app -- it needs to be movable
+       out of the way rather than pinned centered on top of everything
+       (user-reported: "not movable and hides everything behind"). Its own
+       header (#agent-office-drag-handle) is a real drag handle; position is
+       set via inline left/top once dragged, overriding the centered default. */
+    /* max-height + overflow-y (same pattern as .marketplace-panel) fixes a
+       real bug found while debugging the resize handle: with no height cap
+       at all, the panel's bottom edge (and its resize handle) could render
+       BELOW the visible viewport on any window shorter than ~700px,
+       making both genuinely unreachable by mouse -- not a hit-testing bug
+       in the handle's own code, the panel itself was simply taller than
+       the screen with nothing to scroll it. */
+    .agent-office-panel { pointer-events: auto; position: absolute; top: 20px; left: 50%; transform: translateX(-50%); width: 720px; max-width: 96vw; min-width: 380px; max-height: calc(100vh - 40px); overflow-y: auto; background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); color: var(--text); box-shadow: 0 4px 16px var(--shadow); }
+    .agent-office-panel.agent-office-dragging,
+    .agent-office-panel.agent-office-resizing { user-select: none; }
+    #agent-office-drag-handle { cursor: move; }
+    /* Resize handle, bottom-right corner -- same visual convention as a
+       native window resize grip. Scales the panel width AND the canvas's
+       CSS display size together (see agentOfficePanel.js resize handler),
+       not just the container, since a canvas element does not resize its
+       own bitmap on CSS size changes alone. */
+    /* fixed, not absolute: .agent-office-panel is now the scrolling
+       container (see its overflow-y:auto above), so an absolutely
+       positioned child would scroll out of view along with the content
+       instead of staying pinned to the panel's visible corner. Its
+       position is set in JS (agentOfficePanel.js) to track the panel's
+       actual on-screen bottom-right corner, since "fixed" alone has no
+       positioning context relative to the panel once the panel itself can
+       move/resize. */
+    #agent-office-resize-handle { position: fixed; pointer-events: auto; width: 16px; height: 16px; cursor: nwse-resize; opacity: 0.5; z-index: 25; }
+    #agent-office-resize-handle:hover { opacity: 0.9; }
+    #agent-office-resize-handle::before { content: ""; position: absolute; right: 3px; bottom: 3px; width: 8px; height: 8px; border-right: 2px solid var(--text-dim); border-bottom: 2px solid var(--text-dim); }
+    .agent-office-body { display: flex; flex-direction: column; gap: 12px; }
+    .agent-office-scene-wrap { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px; background: var(--bg); border-radius: var(--radius-lg); border: 1px solid var(--border); }
+    .agent-office-nameplate { font-size: 11px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+    /* Canvas is drawn at 560x400 native pixel-art resolution (a 2x2 room
+       grid -- Work Room, Break Room, Game Room, Washroom -- around a
+       central hallway), then scaled up via CSS width/height (not the
+       canvas's own attributes) so image-rendering: pixelated keeps every
+       pixel crisp instead of blurring on the upscale -- same convention as
+       spriteAnimator.js's chat-status sprite. */
+    /* aspect-ratio (560:400 = 1.4, the canvas's native drawing resolution)
+       replaces a fixed height so the scene keeps its correct proportions
+       as the panel is resized -- a fixed height alongside max-width:100%
+       let the displayed image stretch/squash once the panel got narrower
+       than 672px, which is exactly what a resize handle now allows. */
+    .agent-office-scene { width: 672px; max-width: 100%; aspect-ratio: 560 / 400; image-rendering: pixelated; border-radius: var(--radius-sm); border: 1px solid var(--border); }
+    .agent-office-bubble { position: absolute; top: 8px; right: 8px; background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: 10px; padding: 4px 8px; font-size: 11px; max-width: 160px; white-space: normal; box-shadow: 0 2px 6px var(--shadow); z-index: 1; }
+    .agent-office-status { font-size: 13px; color: var(--text); text-align: center; min-height: 18px; }
+    .agent-office-actions[hidden] { display: none; }
+    .agent-office-actions { display: flex; }
+    #agent-office-review-btn { background: var(--accent); border: none; color: var(--accent-text); padding: 5px 10px; border-radius: var(--radius-sm); cursor: pointer; font-size: 12px; }
+    .agent-office-trail { display: flex; gap: 6px; flex-wrap: wrap; padding: 4px 0; min-height: 22px; }
+    .agent-office-trail-item { font-size: 16px; cursor: default; }
+    .agent-office-trail-item-error { filter: grayscale(0.3); }
+    .agent-office-trail-empty { font-size: 11px; color: var(--text-dim); }
+    .marketplace-controls { display: flex; flex-direction: column; gap: 8px; padding-bottom: 8px; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
+    #marketplace-search { background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 5px 8px; font-size: 12px; }
+    .marketplace-fit-toggle { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); cursor: pointer; }
+    .marketplace-tag-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+    .marketplace-tag-chip { background: var(--bg-input); color: var(--text-muted); border: 1px solid var(--border-strong); border-radius: 12px; padding: 2px 9px; font-size: 11px; cursor: pointer; }
+    .marketplace-tag-chip.active { background: var(--accent); color: var(--text-bright); border-color: var(--accent); }
+    /* Item 3 (custom catalog) added up to 2 more optional per-row buttons
+       (Remove for custom entries, Hide/Unhide for every entry) beyond the
+       7 auto-tracks this row template originally had -- widened to 10 so
+       a row with every optional badge/button present (source badge, quant
+       badge, fit badge, size, install/cancel, delete, remove-custom,
+       hide/unhide) still gets one real grid cell per element rather than
+       overflowing the last defined track. Extra unused tracks on a sparser
+       row are harmless (grid simply doesn't place anything into them). */
+    .marketplace-model-row { display: grid; grid-template-columns: 1fr repeat(9, auto); align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--bg-input); }
+    .marketplace-model-name { font-size: 12px; color: var(--text); }
+    .marketplace-fit-badge { font-size: 10px; padding: 2px 6px; border-radius: var(--radius-sm); white-space: nowrap; }
+    .marketplace-fit-preferred { background: color-mix(in srgb, var(--success) 25%, transparent); color: var(--success-text); }
+    .marketplace-fit-will_run_slower { background: color-mix(in srgb, var(--warning) 20%, transparent); color: var(--warning); }
+    .marketplace-fit-not_recommended { background: color-mix(in srgb, var(--danger) 20%, transparent); color: var(--danger-text); }
+    .marketplace-fit-unknown { background: color-mix(in srgb, var(--text-dim) 20%, transparent); color: var(--text-muted); }
+    .marketplace-model-size { font-size: 11px; color: var(--text-dim); }
+    .marketplace-install-btn { background: var(--accent); border: none; color: var(--accent-text); padding: 4px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; }
+    /* Same fix and reasoning as .settings-save-btn:disabled above. */
+    .marketplace-install-btn:disabled { background: var(--disabled-bg); color: var(--disabled-text); cursor: not-allowed; }
+    .marketplace-cancel-btn { background: var(--bg-input); border: 1px solid var(--danger); color: var(--danger-text); padding: 4px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; }
+    .marketplace-cancel-btn:hover { background: var(--bg-hover-strong); }
+    /* Reserves layout space instead of display:none ([hidden]) so the
+       adjacent Install button never shifts position the instant Cancel
+       disappears -- a reflow at exactly that moment let a rapid real
+       double-click's second physical click land on Install instead of
+       Cancel (confirmed via direct reproduction: Promise.all of two
+       dblclick-timed clicks on Cancel measurably produced a second click
+       event on Install ~5ms later, at the coordinates Cancel vacated). */
+    .marketplace-cancel-btn.marketplace-cancel-btn-inert { visibility: hidden; pointer-events: none; }
+    .marketplace-delete-btn { background: var(--bg-input); border: 1px solid var(--danger); color: var(--danger-text); padding: 4px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; white-space: nowrap; }
+    .marketplace-delete-btn:hover { background: color-mix(in srgb, var(--danger) 20%, transparent); }
+    .marketplace-delete-btn:disabled { background: var(--disabled-bg); color: var(--disabled-text); cursor: not-allowed; }
+    .marketplace-install-status { grid-column: 1 / -1; }
+    /* Dynamic catalog (model_discovery.py): source provenance badge and the
+       HuggingFace-entries' external-link fallback (they have no
+       ollama_tag, so there's no in-app install path for them yet -- an
+       honest "go look at it" link instead of a disabled dead button). */
+    .marketplace-source-badge { font-size: 10px; padding: 2px 6px; border-radius: var(--radius-sm); white-space: nowrap; background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent-soft); text-transform: capitalize; }
+    /* Publisher badge: dedup intentionally keeps two different repos of the
+       same base model as separate rows (see merge_and_dedup in
+       model_discovery.py), but model.name alone is identical for both --
+       this is the only on-screen (not hover-only) way to tell them apart. */
+    .marketplace-publisher-badge { font-size: 10px; padding: 2px 6px; border-radius: var(--radius-sm); white-space: nowrap; background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text-dim); }
+    .marketplace-quant-badge { font-size: 10px; padding: 2px 6px; border-radius: var(--radius-sm); white-space: nowrap; background: color-mix(in srgb, var(--success) 25%, transparent); color: var(--success-text); }
+    .marketplace-external-link { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); padding: 4px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; text-decoration: none; white-space: nowrap; }
+    .marketplace-external-link:hover { background: var(--bg-hover-strong); }
+    .marketplace-controls-top-row { display: flex; gap: 8px; align-items: center; }
+    #marketplace-refresh-btn { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); padding: 5px 10px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; white-space: nowrap; }
+    #marketplace-refresh-btn:hover { background: var(--bg-hover-strong); }
+    #marketplace-refresh-btn:disabled { background: var(--disabled-bg); color: var(--disabled-text); cursor: not-allowed; }
+    /* Item 3 (custom catalog: add/hide models) -- same visual language as
+       the existing refresh button (secondary/outline style) for the add-
+       custom toggle, and the existing danger-outline style (matching
+       .marketplace-delete-btn/.marketplace-cancel-btn) for hide/remove. */
+    #marketplace-add-custom-btn { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); padding: 5px 10px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; white-space: nowrap; }
+    #marketplace-add-custom-btn:hover { background: var(--bg-hover-strong); }
+    .marketplace-add-custom-form { display: flex; gap: 8px; align-items: center; }
+    .marketplace-add-custom-form input { background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 5px 8px; font-size: 12px; }
+    #marketplace-custom-tag { flex: 2; }
+    #marketplace-custom-name { flex: 1; }
+    .marketplace-show-hidden-toggle { align-self: flex-start; background: none; border: none; color: var(--accent-soft); cursor: pointer; font-size: 11px; padding: 2px 0; text-decoration: underline; }
+    .marketplace-hide-btn, .marketplace-unhide-btn, .marketplace-remove-custom-btn { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text-muted); padding: 4px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; white-space: nowrap; }
+    .marketplace-hide-btn:hover, .marketplace-remove-custom-btn:hover { background: color-mix(in srgb, var(--danger) 15%, transparent); border-color: var(--danger); color: var(--danger-text); }
+    .marketplace-unhide-btn:hover { background: color-mix(in srgb, var(--success) 15%, transparent); border-color: var(--success); }
+    .settings-header { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--border); font-size: 13px; font-weight: 600; }
+    .settings-header button { background: none; border: none; color: var(--text); font-size: 16px; cursor: pointer; }
+    .settings-body { padding: 8px 12px; }
+    /* Collapsible sections (settingsPanel.js wraps each header + its content). */
+    .settings-header-collapsible { cursor: pointer; user-select: none; }
+    .settings-header-collapsible:hover { background: var(--bg-hover, rgba(127,127,127,.12)); }
+    .settings-header-collapsible:focus-visible { outline: 1px solid var(--accent, currentColor); outline-offset: -1px; }
+    .settings-header-collapsible > span::before { content: '\25BE'; display: inline-block; width: 1.2em; opacity: .7; }
+    .settings-header-collapsible[aria-expanded="false"] > span::before { content: '\25B8'; }
+    .settings-section-content[hidden] { display: none; }
+    .settings-row { display: grid; grid-template-columns: 130px 1fr auto auto; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--bg-input); font-size: 12px; }
+    .settings-row-label { color: var(--text-label); }
+    .settings-key-input { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); padding: 4px 6px; border-radius: var(--radius-sm); font-size: 12px; }
+    .settings-replace-btn { margin-left: 6px; }
+    .settings-save-btn, .settings-test-btn, .settings-delete-btn, .settings-replace-btn { background: var(--accent); border: none; color: var(--accent-text); padding: 4px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; }
+    /* Delete carries its OWN class, not settings-save-btn's: it used to
+       double-class as "settings-save-btn settings-delete-btn" (to borrow
+       this styling), which made .settings-save-btn resolve to TWO buttons
+       per configured row -- breaking Playwright strict-mode locators and
+       any future querySelectorAll('.settings-save-btn') semantics. */
+    .settings-delete-btn:disabled { background: var(--disabled-bg); color: var(--disabled-text); cursor: not-allowed; }
+    /* --disabled-bg/--disabled-text (not --border-strong + --text-*) --
+       the base rule's white (--accent-text) survives into :disabled since
+       this rule only overrides background, and every --text-* candidate
+       tried against --border-strong either failed outright (white: 1.6:1
+       in Light) or cleared some themes but not HC's cyan border-strong
+       (--text-bright: 1.99:1 there) -- --disabled-bg/text is a token pair
+       picked per-theme specifically to clear 3:1 in all three (found via a
+       pixel-level contrast sweep across dark/light/HC). */
+    .settings-save-btn:disabled, .settings-test-btn:disabled { background: var(--disabled-bg); color: var(--disabled-text); cursor: not-allowed; }
+    .settings-row-status { grid-column: 1 / -1; color: var(--text-dim); font-size: 11px; }
+    /* llama.cpp setup status color-coding (real UX gap found via manual
+       Playwright testing: every status message here -- neutral info,
+       success, failure -- previously rendered in the exact same faint gray,
+       so a user had to read every word instead of glancing at a color.
+       Reuses the app's existing --success/--danger tokens, no new palette. */
+    .settings-row-status.llamacpp-status-ok { color: var(--success-text); }
+    .settings-row-status.llamacpp-status-error { color: var(--danger-text); }
+    .settings-row-status.llamacpp-why { color: var(--text-dim); font-style: italic; margin-bottom: 2px; }
+    /* A short intro line under a section header ("API Keys", "Coding
+       Plans (Subscription)") explaining what the section is and how it
+       connects to the others -- added after a real user report that the
+       relationship between API Keys / Coding Plans / the chat Model
+       dropdown wasn't self-explanatory. */
+    .settings-section-intro { padding: 0 12px 8px; line-height: 1.4; }
+    /* Per-row disambiguating hint (currently only the two Zhipu rows,
+       which are otherwise visually near-identical apart from a trailing
+       phrase) -- rendered directly under its row's Save/Test controls
+       rather than only in a code comment, so the distinction is visible
+       without reading source. */
+    .settings-row-hint { grid-column: 1 / -1; color: var(--text-dim); font-size: 11px; font-style: italic; padding-top: 2px; }
+    /* A visual separator above the first row of a "paired" group (e.g. the
+       two Zhipu rows) so they read as one intentional, related pair rather
+       than two unrelated items in one flat list. */
+    .settings-row-paired { border-top: 1px dashed var(--border-strong); padding-top: 8px; margin-top: 4px; }
+    /* Multi-account provider block (v0.0.5-alpha+): one block per provider,
+       each containing N named account rows plus an "+ Add another" row. */
+    .settings-provider-block { padding: 8px 12px; border-bottom: 1px solid var(--bg-input); }
+    .settings-provider-header { color: var(--text-label); font-weight: 500; padding-bottom: 4px; }
+    .settings-accounts-list { display: flex; flex-direction: column; gap: 4px; }
+    .settings-account-row { display: grid; grid-template-columns: 120px 1fr auto auto auto; align-items: center; gap: 6px; padding: 4px 0; font-size: 12px; }
+    .settings-account-name { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); padding: 4px 6px; border-radius: var(--radius-sm); font-size: 12px; }
+    .settings-account-key { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); padding: 4px 6px; border-radius: var(--radius-sm); font-size: 12px; }
+    .settings-cancel-btn { background: var(--bg-raised); border: 1px solid var(--border-strong); color: var(--text); padding: 4px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; }
+    .settings-add-account-row { padding: 4px 0 2px; }
+    .settings-add-account-btn { background: transparent; border: 1px dashed var(--border-strong); color: var(--text-label); padding: 4px 10px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; }
+    .settings-add-account-btn:hover { background: var(--bg-hover); color: var(--text); }
+    /* v0.0.6-alpha CLI accounts section (inside Claude Code Pro/Max) */
+    .settings-cli-accounts-header { color: var(--text-label); font-weight: 500; padding: 8px 0 2px; margin-top: 8px; border-top: 1px dashed var(--border-strong); font-size: 12px; }
+    .settings-cli-accounts-intro { padding: 2px 0 6px; font-size: 11px; color: var(--text-dim); }
+    .settings-cli-accounts-list { display: flex; flex-direction: column; gap: 4px; padding-bottom: 4px; }
+    /* v0.0.7-alpha: CLI install/status row inside the Claude Code provider block.
+       One compact flexbox row that carries the status text + Install/Sign-In/
+       Sign-Out/Recheck buttons + an inline detail span — same information the
+       old separate section showed, in a quarter of the vertical space. */
+    .settings-cli-cli-status-row { display: flex; align-items: center; gap: 6px; padding: 4px 0 6px; font-size: 12px; flex-wrap: wrap; }
+    .settings-cli-cli-status-row > span:first-child { color: var(--text-label); min-width: 120px; }
+    .settings-cli-account-row { display: grid; grid-template-columns: 1fr auto auto auto auto; align-items: center; gap: 6px; padding: 4px 0; font-size: 12px; border-bottom: 1px solid var(--bg-input); }
+    .settings-cli-account-name { color: var(--text); font-weight: 500; }
+    .settings-cli-account-badge { color: var(--text-dim); font-size: 11px; font-style: italic; }
+    .settings-cli-account-status { grid-column: 1 / -1; color: var(--text-dim); font-size: 11px; padding-top: 2px; }
+    .settings-cli-login-btn, .settings-cli-rename-btn, .settings-cli-delete-btn, .settings-cli-save-btn, .settings-cli-cancel-btn { background: var(--accent); border: none; color: var(--accent-text); padding: 3px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; }
+    .settings-cli-rename-btn, .settings-cli-cancel-btn { background: var(--bg-raised); border: 1px solid var(--border-strong); color: var(--text); }
+    .settings-cli-save-btn:disabled, .settings-cli-delete-btn:disabled { background: var(--disabled-bg); color: var(--disabled-text); cursor: not-allowed; }
+    /* Armed state for the two-step inline delete confirm: visibly different
+       enough that the user doesn't miss that this click will actually delete. */
+    .settings-cli-delete-armed { background: var(--danger, #c0392b); color: #fff; }
+    /* Inline inputs used by the pending-add row and the rename-in-place flow. */
+    .settings-cli-new-name-input, .settings-cli-rename-input { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); padding: 3px 6px; border-radius: var(--radius-sm); font-size: 12px; }
+    .settings-cli-pending-row { background: var(--bg-raised); border-radius: var(--radius-sm); padding: 4px 6px; }
+    /* Small inline-link-style Login button that appears in the status row of
+       a just-created profile — gives the user the one-click path to sign in
+       without needing to scroll back to the row's own Login button. */
+    .settings-cli-inline-login-btn { background: var(--accent); border: none; color: var(--accent-text); padding: 1px 6px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; margin: 0 2px; }
+    /* v0.0.8-alpha: inline sign-in flow (replaces the external console window).
+       Lives inside a row's status span: live step text, a fallback URL link,
+       the OAuth-code input + Submit (paste into a plain HTML input always
+       works — unlike console Ctrl+V), and Cancel. */
+    .settings-cli-login-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+    .settings-cli-login-step { color: var(--text-dim); font-size: 11px; }
+    .settings-cli-login-url { color: var(--accent); font-size: 11px; text-decoration: underline; cursor: pointer; }
+    .settings-cli-code-wrap { display: inline-flex; align-items: center; gap: 4px; }
+    .settings-cli-code-input { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); padding: 3px 6px; border-radius: var(--radius-sm); font-size: 12px; width: 260px; }
+    .settings-cli-code-submit { background: var(--accent); border: none; color: var(--accent-text); padding: 3px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; }
+    .settings-cli-code-submit:disabled { background: var(--disabled-bg); color: var(--disabled-text); cursor: not-allowed; }
+    .ollama-status-row { grid-template-columns: 130px 1fr; }
+    #ollama-status-text { color: var(--text-label); font-size: 11px; }
+    #ollama-pull-input { flex: 1; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 4px 6px; font-size: 12px; }
+    #ollama-pull-btn { background: var(--accent); border: none; color: var(--accent-text); padding: 4px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; }
+    /* Same fix and reasoning as .settings-save-btn:disabled above. */
+    #ollama-pull-btn:disabled { background: var(--disabled-bg); color: var(--disabled-text); cursor: not-allowed; }
+    #ollama-pull-status { padding: 4px 0; color: var(--text-dim); font-size: 11px; }
+    .ollama-model-list { list-style: none; margin: 4px 0 0; padding: 0; font-size: 11px; color: var(--text-label); }
+    .ollama-model-list li { padding: 2px 0; }
+
+    /* Capped height + overflow: with `flex-direction: column` and no
+       ceiling, an accumulation of un-dismissed toasts (an error toast has
+       timeoutMs: 0 and stays until clicked away) grows the host upward
+       without bound — on this app's narrow window that reaches the top of
+       the chat sidebar, and its click-catching individual .toast elements
+       silently swallow clicks meant for whatever is underneath (found via
+       a real click-hijack on the session-restore "Resume" button). Capping
+       height and scrolling keeps the stack contained to a fixed corner
+       region no matter how many toasts pile up; column-reverse keeps the
+       newest toast anchored at the bottom, which is the visual anchor
+       users expect regardless of how many are stacked above it. */
+    .toast-host { position: fixed; bottom: 16px; right: 16px; z-index: 100; display: flex; flex-direction: column-reverse; gap: 8px; max-width: 420px; max-height: 60vh; overflow-y: auto; pointer-events: none; }
+    .toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: var(--radius-lg); background: var(--bg-raised); border: 1px solid var(--border-strong); border-left-width: 3px; color: var(--text); font-size: 12px; box-shadow: 0 4px 16px var(--shadow); animation: toast-in 0.18s ease-out; }
+    .toast-error { border-left-color: var(--danger); }
+    .toast-warning { border-left-color: var(--warning); }
+    .toast-info { border-left-color: var(--accent); }
+    .toast-leaving { opacity: 0; transform: translateX(8px); transition: opacity 0.2s, transform 0.2s; }
+    .toast-body { flex: 1; min-width: 0; }
+    .toast-code { display: inline-block; font-size: 10px; color: var(--text-dim); margin-right: 6px; text-transform: uppercase; letter-spacing: 0.03em; }
+    .toast-message { word-break: break-word; }
+    .toast-hint { margin-top: 4px; color: var(--text-muted); font-size: 11px; word-break: break-word; }
+    .toast-close { background: none; border: none; color: var(--text-dim); font-size: 15px; cursor: pointer; line-height: 1; padding: 0 2px; }
+    .toast-close:hover { color: var(--text); }
+    /* Crash-reporter opt-in (docs/OPEN_SOURCE_STRATEGY.md) -- one quiet link
+       on pinned error toasts; expands to email + Send only on click. */
+    .toast-crash-report { margin-top: 8px; }
+    .toast-crash-report-toggle { background: none; border: none; color: var(--accent-soft); font-size: 11px; cursor: pointer; padding: 0; text-decoration: underline; }
+    .toast-crash-report-toggle:disabled { color: var(--text-dim); cursor: default; text-decoration: none; }
+    .toast-crash-report-form { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+    .toast-crash-report-email { flex: 1; min-width: 140px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 4px 6px; font-size: 11px; }
+    .toast-crash-report-send { background: var(--accent); border: none; color: var(--accent-text); padding: 4px 10px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; }
+    .toast-crash-report-send:disabled { background: var(--disabled-bg); color: var(--disabled-text); cursor: not-allowed; }
+    .toast-crash-report-note { width: 100%; color: var(--text-muted); font-size: 10px; }
+    .toast-crash-report-status { width: 100%; color: var(--text); font-size: 11px; word-break: break-word; }
+    @keyframes toast-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+
+    /* Startup gate (renderer/src/startupGate.js) -- covers the window until
+       the AI backend is genuinely usable. z-index 95 is deliberately ABOVE
+       .onboarding-overlay's 90, so a genuine first run reveals the wizard
+       only once the gate clears. Opaque --bg (not the scrim) because this is
+       a boot splash masking a half-rendered layout, not a modal over usable
+       content. */
+    /* Translucent, NOT opaque. An opaque full-window overlay means any failure
+       to receive the 'ready' signal presents as a black screen over a working
+       app -- which is exactly the regression this caused when first shipped
+       ("constantly observing a blank screen"). At 92% the boot is still
+       visually masked, but the app is always discernible behind it, so the
+       user can never be left staring at nothing. */
+    /* pointer-events: none on the full-bleed wrapper, auto only on the real
+       buttons -- same convention every other overlay in this file already
+       uses (#settings-overlay, #marketplace-overlay, #agent-office-overlay).
+       Real bug found live (2026-10-12): without this, the gate's own
+       full-viewport box swallowed EVERY click anywhere in the window the
+       instant 'failed' showed it (dev mode with no manually-started
+       backend reaches 'failed' in ~8s) -- exactly the "must never trap the
+       user behind an unclearable overlay" failure this gate exists to
+       avoid, caught by a file-tree regression sweep that could no longer
+       click its own New File button. */
+    .startup-gate { position: fixed; inset: 0; z-index: 95; pointer-events: none;
+      background: color-mix(in srgb, var(--bg) 92%, transparent); color: var(--text);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+      opacity: 1; transition: opacity 200ms ease; }
+    .startup-gate[hidden] { display: none; }
+    .startup-gate-hiding { opacity: 0; pointer-events: none; }
+    .startup-gate-actions { pointer-events: auto; }
+    .startup-gate-logo { width: 120px; height: 120px; }
+    .startup-gate-logo .sg-spin { transform-origin: 60px 60px; animation: sg-spin 3.2s linear infinite; }
+    .startup-gate-logo .sg-bar-fixed { fill: var(--accent); }
+    .startup-gate-logo .sg-bar-free { fill: var(--brand); }
+    .startup-gate-logo .sg-core { fill: var(--brand); transform-origin: 60px 60px; animation: sg-breathe 1.6s ease-in-out infinite; }
+    @keyframes sg-spin { to { transform: rotate(360deg); } }
+    @keyframes sg-breathe {
+      0%, 100% { transform: scale(1); }
+      50%      { transform: scale(1.22); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .startup-gate-logo .sg-spin,
+      .startup-gate-logo .sg-core { animation: none; }
+    }
+    /* A failed start must not keep implying progress. */
+    .startup-gate-failed .sg-spin,
+    .startup-gate-failed .sg-core { animation-play-state: paused; }
+    .startup-gate-failed .sg-bar-fixed,
+    .startup-gate-failed .sg-bar-free { fill: var(--warning); }
+    .startup-gate-title { font-size: 16px; font-weight: 600; }
+    .startup-gate-detail { font-size: 12.5px; color: var(--text-muted); max-width: 440px; text-align: center; line-height: 1.5; }
+    .startup-gate-slow { font-size: 12px; color: var(--text-muted); max-width: 440px; text-align: center; opacity: 0.85; }
+    .startup-gate-actions { display: flex; gap: 8px; margin-top: 6px; }
+    .startup-gate-btn { background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong);
+      padding: 6px 12px; border-radius: var(--radius-sm); cursor: pointer; font-size: 12px; }
+    .startup-gate-btn:hover { background: var(--bg-hover-strong); }
+    .startup-gate-btn-primary { background: var(--accent); border-color: var(--accent); }
+
+    .onboarding-overlay { position: fixed; inset: 0; z-index: 90; background: var(--overlay-scrim); display: flex; align-items: center; justify-content: center; }
+    .onboarding-overlay[hidden] { display: none; }
+    .onboarding-card { width: 560px; max-width: 92vw; max-height: 86vh; overflow-y: auto; background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); color: var(--text); box-shadow: 0 8px 32px rgba(0,0,0,0.5); }
+    .onboarding-header { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px; border-bottom: 1px solid var(--border); font-size: 15px; font-weight: 600; }
+    .onboarding-header button { background: none; border: 1px solid var(--border-strong); color: var(--text-muted); border-radius: var(--radius-sm); padding: 3px 10px; cursor: pointer; font-size: 11px; }
+    .onboarding-header button:hover { color: var(--text); border-color: var(--text-dim); }
+    .onboarding-body { padding: 8px 16px 16px; }
+    .onboarding-intro { color: var(--text-muted); font-size: 12px; line-height: 1.5; margin: 10px 0 16px; }
+    .onboarding-step { padding: 10px 0; border-bottom: 1px solid var(--bg-input); }
+    .onboarding-step:last-child { border-bottom: none; }
+    .onboarding-step-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+    .onboarding-step-num { flex: 0 0 20px; height: 20px; line-height: 20px; text-align: center; border-radius: 50%; background: var(--accent); color: var(--text-bright); font-size: 11px; }
+    .onboarding-step-title { flex: 1; }
+    .onboarding-step-title em { color: var(--text-dim); font-style: normal; font-size: 11px; }
+    .onboarding-step-state { font-size: 10px; padding: 2px 7px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--text-dim) 20%, transparent); color: var(--text-muted); white-space: nowrap; }
+    .onboarding-state-ok { background: color-mix(in srgb, var(--success) 25%, transparent); color: var(--success-text); }
+    .onboarding-state-warn { background: color-mix(in srgb, var(--warning) 20%, transparent); color: var(--warning); }
+    .onboarding-step-detail { color: var(--text-dim); font-size: 11px; line-height: 1.5; margin: 6px 0 0 28px; }
+    .onboarding-step-detail kbd { background: var(--bg); border: 1px solid var(--border-strong); border-radius: 3px; padding: 1px 5px; font-size: 10px; }
+    .onboarding-step-actions { display: flex; gap: 6px; margin: 8px 0 0 28px; }
+    .onboarding-step-actions input[type="email"] { flex: 1; max-width: 240px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 4px 8px; font-size: 12px; }
+    .onboarding-step-actions button { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); border-radius: var(--radius-sm); padding: 4px 10px; cursor: pointer; font-size: 11px; }
+    .onboarding-step-actions button:hover { background: var(--bg-hover-strong); }
+    .onboarding-footer { padding: 12px 16px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; }
+    .onboarding-primary { padding: 7px 16px; font-size: 12px; }
+
+    .coding-plan-row { grid-template-columns: 1fr auto auto auto; }
+    .coding-plan-state { font-size: 10px; padding: 2px 6px; border-radius: var(--radius-sm); white-space: nowrap; }
+    .coding-plan-connected, .coding-plan-installed { background: color-mix(in srgb, var(--success) 25%, transparent); color: var(--success-text); }
+    .coding-plan-needs-key, .coding-plan-not-installed { background: color-mix(in srgb, var(--warning) 20%, transparent); color: var(--warning); }
+    .coding-plan-plan { font-size: 10px; color: var(--text-dim); white-space: nowrap; }
+
+    .prefs-row { grid-template-columns: 130px 1fr; }
+    .prefs-row select, .prefs-row input[type="number"], .prefs-row input[type="text"] { background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 3px 6px; font-size: 12px; width: 100px; }
+    .prefs-row input[type="checkbox"] { width: 16px; height: 16px; }
+    .keybindings-table { width: 100%; border-collapse: collapse; font-size: 11px; color: var(--text-label); }
+    .keybindings-table td { padding: 3px 6px; border-bottom: 1px solid var(--bg-input); }
+    .keybindings-table td:last-child { color: var(--text-dim); text-align: right; }
+
+    .git-panel { font-size: 12px; }
+    .git-panel-header { display: flex; align-items: center; gap: 6px; padding: 8px; border-bottom: 1px solid var(--border); }
+    .git-panel-header span { font-weight: 600; }
+    #git-branch-select { flex: 1; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 3px; font-size: 11px; min-width: 0; }
+    #git-refresh-btn, #git-new-session-branch-btn, #git-push-btn { background: none; border: none; color: var(--text); cursor: pointer; font-size: 13px; display: inline-flex; align-items: center; padding: 2px; }
+    #git-new-session-branch-btn:hover, #git-push-btn:hover, #git-refresh-btn:hover { color: var(--accent-soft); }
+    #git-push-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    #git-create-pr-btn { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); border-radius: var(--radius-sm); padding: 2px 6px; font-size: 10px; font-weight: 600; cursor: pointer; }
+    #git-create-pr-btn:hover { background: var(--bg-hover-strong); }
+    #git-create-pr-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .git-commit-row { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-bottom: 1px solid var(--border); }
+    #git-commit-message { background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 6px; font-size: 12px; resize: vertical; min-height: 40px; font-family: inherit; }
+    .git-commit-btn-row { display: flex; gap: 4px; }
+    #git-commit-btn { padding: 5px 8px; flex: 1; }
+    /* Secondary action next to the primary Commit button -- flat with the
+       app's standard secondary-button treatment (same convention as
+       .tool-call-decision-btn, .onboarding-step-actions button) rather than
+       accent-filled, so the pair doesn't compete for visual weight and
+       Generate's label stays legible in every theme (a prior accent-filled
+       + var(--text) pairing here produced dark-on-purple, unreadable in
+       normal lighting -- reported directly against a screenshot). */
+    #git-generate-msg-btn { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); padding: 5px 8px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; }
+    #git-generate-msg-btn:hover:not(:disabled) { background: var(--bg-hover-strong); }
+    #git-generate-msg-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .git-status-msg { padding: 4px 8px; font-size: 11px; color: var(--text-dim); min-height: 14px; }
+    .git-status-msg.git-status-error { color: var(--danger-bright); }
+    .git-section-title { padding: 6px 8px 2px; color: var(--text-dim); font-size: 10px; text-transform: uppercase; }
+    .git-file-list { list-style: none; margin: 0; padding: 0; }
+    .git-file-entry { display: flex; align-items: center; gap: 4px; padding: 2px 8px; cursor: pointer; }
+    .git-file-entry:hover { background: var(--bg-hover); }
+    .git-file-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .git-file-actions { display: flex; gap: 2px; }
+    .git-file-actions button { background: none; border: 1px solid var(--border-strong); color: var(--text); border-radius: 3px; cursor: pointer; font-size: 11px; width: 18px; height: 18px; line-height: 1; }
+    .git-file-actions button:hover { background: var(--bg-hover-strong); }
+
+    .git-diff-overlay { position: fixed; inset: 40px 8px 8px 248px; z-index: 15; background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); flex-direction: column; box-shadow: 0 4px 16px var(--shadow); }
+    .git-diff-overlay:not([hidden]) { display: flex; }
+    .git-diff-header { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--border); color: var(--text); font-size: 12px; }
+    .git-diff-header button { background: none; border: none; color: var(--text); font-size: 16px; cursor: pointer; }
+    #git-diff-explain-btn { font-size: 11px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 2px 6px; margin-left: auto; }
+    .git-diff-explanation { padding: 8px 10px; font-size: 12px; color: var(--text-label); border-bottom: 1px solid var(--border); background: var(--bg-raised); white-space: pre-wrap; }
+    .git-diff-editor { flex: 1; min-height: 0; }
+
+    /* F1 — extended thinking label */
+    .chat-thinking-label { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; cursor: pointer; white-space: nowrap; color: var(--text-dim); }
+    .chat-thinking-label[hidden] { display: none; }
+    /* F2 — token usage indicator */
+    .chat-token-usage { margin-left: auto; font-size: 10px; color: var(--text-faint); font-variant-numeric: tabular-nums; padding-right: 4px; }
+    /* F3 — inline math rendering */
+    .math-block { display: block; text-align: center; padding: 6px 0; font-style: italic; }
+    .math-inline { font-style: italic; }
+    /* F4 — focus view (hide tool-call cards) */
+    .chat-focus-btn { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text-muted); border-radius: var(--radius-sm); padding: 3px 7px; font-size: 11px; cursor: pointer; white-space: nowrap; font-family: inherit; }
+    .chat-focus-btn:hover { background: var(--bg-hover-strong); }
+    .chat-focus-btn-active { border-color: var(--accent-soft); color: var(--accent-soft); }
+    .chat-focus-mode .tool-call-card { display: none; }
+  </style>
+</head>
+<body>
+  <!-- Screen reader support (Claude Code VS Code extension parity gap):
+       landmark roles + accessible names on the app's major regions, so a
+       screen reader user can jump between them (Explorer, editor, chat)
+       the way sighted navigation already takes for granted via layout.
+       Icon-only buttons below already carry a `title`, which most screen
+       readers also expose as the accessible name for a native <button>. -->
+  <!-- The global toolbar is a REAL in-flow bar that owns the window's top
+       row, and the three app panels live in #content-row beneath it. It
+       used to be position:fixed, floating OVER whatever rendered beneath
+       it — which made overlap-with-banners/chat-header a structural
+       possibility and produced a whole family of "toolbar overlaps X"
+       bugs (user reported the overlap repeatedly, 2026-09-11). An in-flow
+       bar makes that collision class impossible by construction: no
+       element can render in the bar's row because the bar OWNS the row. -->
+  <div id="global-toolbar">
+    <div id="view-mode-group" class="view-mode-group" role="radiogroup" aria-label="Layout view">
+      <button type="button" id="view-mode-editor-first" class="icon-btn view-mode-btn" role="radio" aria-checked="true" title="Editor-first layout"></button>
+      <button type="button" id="view-mode-chat-first" class="icon-btn view-mode-btn" role="radio" aria-checked="false" title="Chat-first layout"></button>
+      <button type="button" id="view-mode-zen" class="icon-btn view-mode-btn" role="radio" aria-checked="false" title="Zen / focus mode"></button>
+    </div>
+    <button type="button" id="agent-office-toggle" class="icon-btn" title="Open Agent Office (live view of running agent sessions)"></button>
+    <button type="button" id="session-history-toggle" class="icon-btn" title="Conversations"></button>
+    <button type="button" id="marketplace-toggle" class="icon-btn" title="Marketplace"></button>
+    <button type="button" id="settings-toggle" class="icon-btn" title="API Keys (Ctrl+Shift+,)"></button>
+  </div>
+  <div id="content-row">
+    <div id="left-sidebar" role="complementary" aria-label="Explorer and Source Control">
+      <div id="file-tree-sidebar"></div>
+      <div id="git-panel-sidebar"></div>
+      <div id="activity-dashboard-host"></div>
+    </div>
+    <div id="main-column" role="main" aria-label="Editor">
+      <div class="panel-title-row main-column-grip-row"><span class="panel-drag-grip" title="Drag to reorder panels">⠿</span></div>
+      <div id="vcm-restore-banner-host"></div>
+      <div class="editor-tabs-row">
+        <div id="editor-tabs" role="tablist" aria-label="Open files"></div>
+        <button id="open-browser-tab-btn" type="button" class="preview-tool-btn" title="Open built-in browser preview">🌐</button>
+        <button id="reopen-last-tab-btn" type="button" class="preview-tool-btn" title="Reopen last closed tab" hidden>↺</button>
+        <button id="open-md-preview-btn" type="button" class="preview-tool-btn" title="Preview the active Markdown file" hidden>👁</button>
+        <button id="view-html-source-btn" type="button" class="preview-tool-btn" title="View this HTML file's source" hidden>{ }</button>
+      </div>
+      <div id="editor"></div>
+      <div id="preview-host" class="preview-hidden">
+        <div id="preview-toolbar">
+          <input id="preview-url" type="text" spellcheck="false" placeholder="http://127.0.0.1:… / https://…" />
+          <button id="preview-reload" type="button" class="preview-tool-btn" title="Reload preview">⟳</button>
+          <button id="preview-popout" type="button" class="preview-tool-btn" title="Open in your default browser">⧉</button>
+        </div>
+        <div id="preview-content"></div>
+      </div>
+      <div id="terminal-panel"></div>
+    </div>
+    <div id="chat-sidebar" role="complementary" aria-label="Chat"></div>
+  </div>
+  <!-- Sibling of #content-row, not a child of #chat-sidebar -- that
+       element's entire contents are owned/overwritten by chatPanel.js's
+       render, so a static child there would be wiped out on the next
+       re-render. Fixed-position so it stays reachable even with
+       #global-toolbar (which owns the view-mode switcher itself) hidden
+       in zen mode -- zen's one guaranteed way out. -->
+  <button type="button" id="zen-exit-btn" class="icon-btn zen-exit-btn" hidden title="Exit focus mode"></button>
+  <!-- Visually hidden live region: announces chat status changes (reply
+       complete, permission request pending, error) the way Claude Code's
+       own screen-reader mode announces status changes without a visual
+       change -- aria-live="polite" so it doesn't interrupt whatever the
+       screen reader is already reading. chatPanel.js writes to this via
+       announceForScreenReader() at each of those points. -->
+  <div id="sr-status-announcer" class="sr-only" role="status" aria-live="polite"></div>
+  <div id="settings-overlay"></div>
+  <div id="marketplace-overlay"></div>
+  <div id="session-history-overlay"></div>
+  <div id="agent-office-overlay"></div>
+  <div id="startup-gate-host"></div>
+  <div id="onboarding-overlay-host"></div>
+  <!-- Must stay first: installs the backend auth-token fetch wrapper before
+       any other script can call the ai-backend. -->
+  <script src="/backend-auth.js"></script>
+  <script type="module" src="/src/main.js"></script>
+  <!-- Parity extras (Claude Code feature-parity audit, 2026-09-10): slash
+       commands, Stop/interrupt, message queueing, unified "+" context menu,
+       @mention file listing fallback. Isolated from core renderer code —
+       see FEATURE_COMPARISON.md. -->
+  <script src="/catalase-extras.js"></script>
+  <script src="/catalase-extras2.js"></script>
+  <script src="/catalase-extras3.js"></script>
+</body>
+</html>

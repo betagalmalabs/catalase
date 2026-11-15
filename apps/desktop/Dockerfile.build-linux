@@ -1,0 +1,42 @@
+# Builds the Linux desktop installers (AppImage + .deb) inside a real Linux
+# environment. electron-builder's AppImage target shells out to mksquashfs,
+# and the appimage tool package ships no Windows build of it — on Windows
+# electron-builder falls back to the macOS binary and dies with ENOENT. So
+# Linux packaging happens here rather than on the Windows dev host.
+#
+# The frozen Python ai-backend is built separately (see
+# packages/ai-backend/Dockerfile.build-linux) and copied in as a prebuilt
+# artifact, because it needs its own Python toolchain image.
+#
+# Build context is the REPO ROOT (not apps/desktop), because package.json's
+# linux.extraResources reaches up to ../../packages/ai-backend/dist-linux —
+# the layout below mirrors the real repo so that path resolves unchanged.
+FROM node:20-bookworm
+
+# electron-builder needs these to assemble .deb and AppImage payloads.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      fakeroot dpkg-dev file desktop-file-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /repo/apps/desktop
+
+# Dependencies first so edits to app source don't invalidate the npm layer.
+# scripts/ must come along with the manifests: package.json's postinstall
+# runs scripts/fix-node-pty-winpty-build.js, so `npm ci` fails outright if
+# only the two manifest files are present at this point.
+COPY apps/desktop/package.json apps/desktop/package-lock.json ./
+COPY apps/desktop/scripts/ ./scripts/
+RUN npm ci
+
+COPY apps/desktop/ ./
+
+# Resolves to ../../packages/ai-backend/dist-linux from the WORKDIR above,
+# matching package.json's linux.extraResources entry. Produced by the
+# ai-backend Docker build and staged by the caller before `docker build`.
+COPY packages/ai-backend/dist-linux/ /repo/packages/ai-backend/dist-linux/
+
+# electron-builder refuses some operations when running as root.
+RUN useradd -m builder && chown -R builder:builder /repo
+USER builder
+
+RUN npm run build:renderer && npx electron-builder --linux AppImage deb
