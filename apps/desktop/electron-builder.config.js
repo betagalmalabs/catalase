@@ -98,7 +98,7 @@ module.exports = {
   // latest.yml and every alpha update check 404s.
   publish: process.env.CATALASE_UPDATE_URL
     ? [{ provider: 'generic', url: process.env.CATALASE_UPDATE_URL, channel: updateChannel }]
-    : [{ provider: 'github', owner: 'betagalmalabs-cyber', repo: 'Catalase-Build', channel: updateChannel }],
+    : [{ provider: 'github', owner: 'betagalmalabs', repo: 'catalase', channel: updateChannel }],
 
   win: {
     target: [{ target: 'nsis', arch: ['x64'] }],

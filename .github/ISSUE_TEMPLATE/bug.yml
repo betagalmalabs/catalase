@@ -1,0 +1,64 @@
+name: Bug report
+description: Something in Catalase is broken or behaves unexpectedly
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Catalase is alpha software, so reports like this are how it gets better.
+        **Never paste API keys, tokens or CLI login output.** Redact them from any logs first.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened, what you expected, and the steps to reproduce it.
+      placeholder: "1. Open a folder\n2. ...\nExpected: ...\nActual: ..."
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider / plan
+      description: Which model source were you using when this happened?
+      options:
+        - Local (Ollama)
+        - Claude Pro/Max (Claude Code CLI)
+        - GitHub Copilot (CLI)
+        - ChatGPT Plus/Pro (Codex CLI)
+        - Google AI Pro/Ultra (Gemini CLI)
+        - Alibaba Coding Plan (Qwen Code CLI)
+        - Amazon Q Developer
+        - opencode
+        - API key (Anthropic, OpenAI, Google, Zhipu or OpenRouter)
+        - Not provider-related
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Shown in Settings > About.
+      placeholder: "0.0.6-alpha.2"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant console output, error messages or backend log lines. Redact secrets.
+      render: shell
+    validations:
+      required: false

@@ -1,5 +1,7 @@
 # Catalase
 
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![GitHub release](https://img.shields.io/github/v/release/betagalmalabs/catalase)](https://github.com/betagalmalabs/catalase/releases) [![CI](https://img.shields.io/github/actions/workflow/status/betagalmalabs/catalase/ci.yml?branch=main&label=CI)](https://github.com/betagalmalabs/catalase/actions/workflows/ci.yml)
+
 An AI code editor that runs models on your machine by default, and uses a cloud model only when you tell it to.
 
 - **Local-first.** Autocomplete and chat run against Ollama on localhost. Inline completion never touches a cloud provider: that code path has no network client for one.
@@ -26,7 +28,7 @@ A VS Code extension in `apps/vscode-extension` brings the same chat to VS Code.
 
 ## Install
 
-Download the installer for your platform from the [Releases page](https://github.com/betagalmalabs-cyber/Catalase-Build/releases).
+Download the installer for your platform from the [Releases page](https://github.com/betagalmalabs/catalase/releases).
 
 | Platform | File |
 |---|---|
@@ -39,6 +41,39 @@ macOS is not available yet: it needs a macOS build machine.
 **The "unknown publisher" warning is expected.** Catalase is not code-signed. On Windows, SmartScreen shows a warning: choose *More info*, then *Run anyway*. On Linux you may see an unverified-source warning. Download only from the Releases page and compare the file's SHA-256 with the checksum published there. If that trade-off does not suit your environment, build from source.
 
 Full steps, including updates, are in [docs/INSTALLING.md](docs/INSTALLING.md).
+
+## Quickstart
+
+Three steps from a fresh install to your first agent change. The labels below match the app.
+
+### 1. Open a folder
+
+```
+File > Open Folder...   ->   demo-project/
+```
+
+### 2. Pick a model
+
+```
+$ ollama pull qwen2.5-coder:1.5b
+Chat panel:  mode = Agent   permissions = Ask before every change   model = qwen2.5-coder:1.5b
+```
+
+### 3. Run your first agent task
+
+```
+You      Add a docstring to parse_args() in cli.py
+Catalase Reading cli.py ...
+  write_file                                   cli.py
+  + """Parse command-line arguments."""
+  [Accept]  [Reject]
+You      (click Accept)
+  write_file ok                                [Undo]
+You      (click Undo)
+  [Undone ✓]      cli.py is back to how it was
+```
+
+Nothing is written until you click **Accept**, and **Undo** restores the file after a write.
 
 ## Set up, in about three minutes
 
@@ -134,6 +169,29 @@ You can change the mode while a task is running, and undo any file write with on
 | Chat says the backend is unreachable | The AI backend did not start. Restart Catalase; if it persists, launch it from a terminal to see its output |
 | A key tests as invalid but you are sure it is right | On a coding plan, check you saved it in the coding-plan row |
 
+## Known limits
+
+Catalase is alpha software (0.0.6-alpha.2). The most important gaps are below; the full list, with workarounds, is at [catalase.dev/limits.html](https://catalase.dev/limits.html).
+
+| Limit | Why / status |
+|---|---|
+| No macOS build | Windows and Linux (AppImage, .deb) only. A macOS packaging script exists but is untested; build from source. |
+| Unsigned installer | Alpha builds are not code-signed, so SmartScreen warns on first run. Verify the SHA-256 first. |
+| `.deb` cannot self-update | The Windows installer and AppImage can. Reinstall a newer `.deb`, or use the AppImage. |
+| Python-only code intelligence, no debugger | Diagnostics and go-to-definition use pyright. Other languages get highlighting and AI suggestions only. |
+| Git is push-only | No pull, fetch, merge, stash or conflict UI. |
+| Create PR needs GitHub and `gh` | GitHub only (via the GitHub CLI). Pre-push checks are tested; PR creation was not run against a live repo. |
+| llama.cpp is not used for chat yet | It installs from Settings, but chat still routes through Ollama. Model discovery covers Hugging Face GGUF only. |
+| Some cloud paths unverified | Paid API-key calls, budget-cap behavior at real spend, subscription CLIs and local-only mode are not verified end to end. |
+| Some actions cannot be cancelled | Ollama pull, CLI install, Test Key and MCP connect. |
+| Approval modes and Undo not verified end to end | Start a session branch before a large task so changes are easy to discard. |
+| `/diff` does nothing (open, B12) | Click the file in Source Control to open its diff. |
+| MCP is configured by file only | Edit `.catalase/mcp_servers.json`; there is no management screen. Two same-named tools on one server break. |
+| Agent features not present | No multi-agent runs, per-task worktrees, skills, hooks, plugins, headless mode or SDK, or web search tool. |
+| Conversation gaps | Rewind and Fork work on chat turns only, not Agent turns. No permanent delete, context compaction or session export. |
+| No automatic backend restart | After a crash, restart Catalase (files and conversations are kept). Status may read Connected after a dropped stream. |
+
+
 ## Build from source
 
 Catalase has two parts: an Electron desktop app and a Python AI backend that the app talks to over a local WebSocket.
@@ -155,6 +213,7 @@ On Windows, keep the repository on a path with no spaces. [CONTRIBUTING.md](CONT
 ## Project
 
 - [ROADMAP.md](ROADMAP.md): what has shipped, what is being built, and what comes next.
+- [CHANGELOG.md](CHANGELOG.md): what changed in each release.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to build, test and contribute.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [TRADEMARKS.md](TRADEMARKS.md).

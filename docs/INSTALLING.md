@@ -6,7 +6,7 @@ please report them.
 ## Windows
 
 1. Download `Catalase-Setup-<version>.exe` from the
-   [Releases page](https://github.com/betagalmalabs-cyber/Catalase-Build/releases).
+   [Releases page](https://github.com/betagalmalabs/catalase/releases).
 2. Optional: compare its SHA-256 with `SHA256SUMS.txt` from the same release
    (`certutil -hashfile Catalase-Setup-<version>.exe SHA256`).
 3. Run it. If Windows shows **"Windows protected your PC"**, click

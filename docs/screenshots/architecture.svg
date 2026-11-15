@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 540" width="800" height="540" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">Catalase architecture: where credentials live</title>
+  <desc id="d">Catalase UI talks to local Ollama and spawns vendor CLIs. Vendor CLIs sign in to provider clouds directly, so no subscription credential passes through Catalase. API keys are encrypted in the OS keychain.</desc>
+  <defs>
+    <marker id="aw" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9b9b9b"/></marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#f2b33d"/></marker>
+  </defs>
+  <rect width="800" height="540" fill="#0d0d0d"/>
+  <text x="30" y="34" fill="#f0f0f0" font-size="20" font-weight="700">Catalase: where credentials live</text>
+  <text x="30" y="54" fill="#9b9b9b" font-size="13">Subscription logins stay in the vendor CLI.</text>
+
+  <!-- Catalase UI -->
+  <rect x="30" y="190" width="270" height="160" fill="#151515" stroke="#e0384a" stroke-width="2.5"/>
+  <text x="50" y="222" fill="#f0f0f0" font-size="18" font-weight="700">Catalase UI</text>
+  <text x="50" y="246" fill="#9b9b9b" font-size="13">Editor + ai-backend</text>
+  <text x="50" y="266" fill="#9b9b9b" font-size="13">127.0.0.1:7432, local only</text>
+  <text x="50" y="330" fill="#e0384a" font-size="13" font-weight="600">holds no subscription login</text>
+
+  <!-- Vendor CLIs -->
+  <rect x="360" y="76" width="200" height="90" fill="#151515" stroke="#3a3a3a" stroke-width="2"/>
+  <text x="378" y="106" fill="#f0f0f0" font-size="16" font-weight="700">Vendor CLIs</text>
+  <text x="378" y="126" fill="#9b9b9b" font-size="12">claude · codex · gemini · copilot</text>
+  <text x="378" y="146" fill="#f2b33d" font-size="12">you sign in once, in a terminal</text>
+
+  <!-- Provider clouds -->
+  <rect x="600" y="190" width="170" height="130" fill="#151515" stroke="#3a3a3a" stroke-width="2"/>
+  <text x="618" y="222" fill="#f0f0f0" font-size="16" font-weight="700">Provider clouds</text>
+  <text x="618" y="246" fill="#9b9b9b" font-size="12">Anthropic · OpenAI</text>
+  <text x="618" y="264" fill="#9b9b9b" font-size="12">Google · Zhipu</text>
+  <text x="618" y="282" fill="#9b9b9b" font-size="12">OpenRouter · …</text>
+
+  <!-- Ollama -->
+  <rect x="380" y="310" width="180" height="70" fill="#151515" stroke="#3fb68b" stroke-width="2"/>
+  <text x="398" y="337" fill="#f0f0f0" font-size="16" font-weight="700">Ollama (local)</text>
+  <text x="398" y="358" fill="#9b9b9b" font-size="12">default · no network, no keys</text>
+
+  <!-- OS keychain -->
+  <rect x="30" y="420" width="170" height="70" fill="#151515" stroke="#3a3a3a" stroke-width="2"/>
+  <text x="48" y="447" fill="#f0f0f0" font-size="16" font-weight="700">OS keychain</text>
+  <text x="48" y="468" fill="#9b9b9b" font-size="12">Windows / macOS / Linux</text>
+
+  <!-- .catalase -->
+  <rect x="215" y="420" width="170" height="70" fill="#151515" stroke="#3a3a3a" stroke-width="2"/>
+  <text x="233" y="447" fill="#f0f0f0" font-size="16" font-weight="700">.catalase folder</text>
+  <text x="233" y="468" fill="#9b9b9b" font-size="12">local token + workspace state</text>
+
+  <!-- Arrows -->
+  <!-- UI -> CLIs -->
+  <path d="M300 215 H330 V121 H358" fill="none" stroke="#9b9b9b" stroke-width="2" marker-end="url(#aw)"/>
+  <text x="340" y="190" fill="#9b9b9b" font-size="12">spawns CLI, sends prompts</text>
+  <text x="340" y="208" fill="#3fb68b" font-size="12" font-weight="600">no credentials</text>
+  <!-- CLIs -> clouds (credentials) -->
+  <path d="M560 121 H685 V188" fill="none" stroke="#f2b33d" stroke-width="2.5" marker-end="url(#ag)"/>
+  <text x="575" y="110" fill="#f2b33d" font-size="12" font-weight="600">CLI signs in directly</text>
+  <text x="695" y="156" fill="#f2b33d" font-size="12">login stays</text>
+  <text x="695" y="172" fill="#f2b33d" font-size="12">CLI ↔ vendor</text>
+  <!-- UI -> clouds (API key path) -->
+  <path d="M300 268 H598" fill="none" stroke="#f2b33d" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ag)"/>
+  <text x="312" y="258" fill="#f2b33d" font-size="12">optional: your own API key, HTTPS</text>
+  <!-- UI -> Ollama -->
+  <path d="M300 345 H378" fill="none" stroke="#9b9b9b" stroke-width="2" marker-end="url(#aw)"/>
+  <!-- UI <-> keychain -->
+  <path d="M110 350 V418" fill="none" stroke="#f2b33d" stroke-width="2" stroke-dasharray="7 5" marker-end="url(#ag)"/>
+  <text x="120" y="392" fill="#f2b33d" font-size="12">API keys, encrypted</text>
+  <!-- UI -> .catalase -->
+  <path d="M270 350 V418" fill="none" stroke="#9b9b9b" stroke-width="2" marker-end="url(#aw)"/>
+  <text x="280" y="392" fill="#9b9b9b" font-size="12">no provider keys</text>
+
+  <!-- Callout -->
+  <rect x="420" y="420" width="350" height="70" fill="#151515" stroke="#3fb68b" stroke-width="1.5"/>
+  <text x="436" y="445" fill="#3fb68b" font-size="13" font-weight="700">Subscription path</text>
+  <text x="436" y="464" fill="#f0f0f0" font-size="12">The vendor CLI authenticates with the provider.</text>
+  <text x="436" y="480" fill="#f0f0f0" font-size="12">No credential passes through Catalase.</text>
+
+  <!-- Legend -->
+  <line x1="30" y1="516" x2="62" y2="516" stroke="#f2b33d" stroke-width="2.5"/>
+  <text x="70" y="520" fill="#9b9b9b" font-size="12">credential flow</text>
+  <line x1="190" y1="516" x2="222" y2="516" stroke="#f2b33d" stroke-width="2" stroke-dasharray="7 5"/>
+  <text x="230" y="520" fill="#9b9b9b" font-size="12">optional, API-key mode</text>
+  <line x1="390" y1="516" x2="422" y2="516" stroke="#9b9b9b" stroke-width="2"/>
+  <text x="430" y="520" fill="#9b9b9b" font-size="12">prompts and data, no credentials</text>
+</svg>

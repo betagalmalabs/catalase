@@ -36,7 +36,7 @@ feed (`alpha.yml`, `alpha-linux.yml`) and `SHA256SUMS.txt`.
 
 ## Auto-update requirements
 
-- The updater reads `github.com/betagalmalabs-cyber/Catalase-Build` releases
+- The updater reads `github.com/betagalmalabs/catalase` releases
   with no credentials. **While the repo is private, update checks find
   nothing** (the app shows "No published release was found yet"). Make the
   repo public at launch, or move the releases to a public repo and change
