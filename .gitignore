@@ -12,7 +12,6 @@ packages/ai-backend/build_assets/
 packages/ai-backend/dist-linux/
 apps/desktop/dist-linux-installers/
 apps/desktop/archive/
-/release/
 *.vsix
 *.pyc
 __pycache__/

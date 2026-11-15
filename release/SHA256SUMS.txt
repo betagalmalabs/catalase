@@ -1,0 +1,23 @@
+fb356766c4cd72c2319bf34ef202823cba1654b9aa70f2070055133bb9c4e194  Catalase-Setup-0.0.1-alpha.exe
+e4bdef75a9e3e5bd672d59e6c816904e4d16ea513d5ebe8b5d84dde062022cd2  Catalase-Setup-0.0.2-alpha.exe
+4f228f12bfb0f931df4b99b24b82f4382c2ba66af69af6cf4ee838dc83e95d62  Catalase-Setup-0.0.3-alpha.exe
+2f1a932abc2232f47e120348da934cc870ba9205a86618bccdfc885e4988b496  Catalase-Setup-0.0.4-alpha.exe
+e2f54d4c73127c0cc9e99e73175b85b86ac3c36a43af942905dae7709a78532d  Catalase-Setup-0.0.5-alpha.exe
+5887f3c17662feeb66df5d4b8b8dd3d10b52ce442f8955f2e2cfa150bb79b44f  Catalase-Setup-0.0.6-alpha.exe (SUPERSEDED — older, unrelated 0.0.6 line; the current 0.0.6-alpha is the last bba322fb… entry below)
+fbcde7c9e79f7039c2a0dc63ad099366a63bde3910653338f603b2c0b760d65b  Catalase-Setup-0.0.7-alpha.exe
+918dcbd6279489f2128be001bddcbe8ef989216604ae7e835b2c1b62d1e88f50  Catalase-Setup-0.0.8-alpha.exe (superseded same-day rebuild)
+79d9cb84e369e44a6cbe8203933a079ef639e2c9ab2dd3715cd55701f843ea60  Catalase-Setup-0.0.8-alpha.exe (superseded same-day rebuild)
+d8f88d5385708c230a965f61bd0bb49c65242f7392299add215ce1f69f15ce4e  Catalase-Setup-0.0.8-alpha.exe
+358086fc2f342cc228b7d856fca57e285d09f438b23a653915f3d51729b8d36e  Catalase-Setup-0.0.5-alpha.1.exe (superseded — picker-popover hotfix)
+81825f1219bcad0f489e55da6eb5de7a618014b9778460f74530edffab327097  Catalase-Setup-0.0.5-alpha.1.exe (superseded — entitlement-canonical-id cleanup)
+f27f63b237f8d75e98f2f38d3f3cf382cfc70a487fe39d2d065cbec29e3e8367  Catalase-Setup-0.0.5-alpha.1.exe (superseded — marketplace premature-"Installed" fix)
+e44782341402b7cc8925a12ed2389b75d1828a5221eddcc9c4742c6e57a5dfc6  Catalase-Setup-0.0.5-alpha.1.exe (superseded — Inject/Queue button styling)
+090bb692767ff21763b32373e7563b5af9e81df1c7fd643e6f8a21720751c295  Catalase-Setup-0.0.5-alpha.1.exe (superseded — removed Inject now / Queue next turn buttons; Enter-while-busy now injects by default)
+cd1209c67f0806aae86d61c18e1667721777da8adaaa95e271134190f56231bb  Catalase-Setup-0.0.5-alpha.1.exe (SUPERSEDED — built with wrong CLI invocation, bypassed electron-builder.config.js so ai-backend was NOT bundled; installed app showed "Catalase's AI backend didn't start")
+34a200a1cead7527c5e0568f02da2ef4951ab4cd23b7dafbb2726d4dc0c0350f  Catalase-Setup-0.0.5-alpha.1.exe (SUPERSEDED — Enter-while-busy used inject_context which plain-chat sessions never consume server-side; pending chips sat "sending…" indefinitely)
+6fb41f87842e3fc92706b057ddd8cf477534e4dcde3c9208b4db4ff1a6a57dd4  Catalase-Setup-0.0.5-alpha.1.exe (SUPERSEDED — queued Enter-while-busy instead of injecting context; Stop button still a no-op)
+b92bf4f5231972f7cdb729b280f2a1f10529f12574b99fb01118b072b35d23d8  Catalase-Setup-0.0.5-alpha.1.exe (SUPERSEDED — predates the catalase-extras queue-interception removal, the Stop rework, the PMP long-path fallback and the doc corrections)
+0b634782079a192e7407dfae124017b6bcd1c3df9ade8d08cf30e9260566d4a5  Catalase-Setup-0.0.5-alpha.1.exe (backend re-frozen 2026-11-13 00:14; all suites green: plain chat 3/3, agent mode 2/2, runtime health 0 page errors)
+cda2b8a88ad90614bfdacc403bd7d6fb8123dc32b4117dfa2e854ed2a7777159  Catalase-Setup-0.0.6-alpha.exe (SUPERSEDED — clicking "Execute plan" was a silent no-op whenever the socket was closed, no folder was open, or the plan card came from restored history)
+bba322fb87bc8c0e212868948e866ffc01d35b5bbd26497477cf4425ccaddb49  Catalase-Setup-0.0.6-alpha.exe (SUPERSEDED by 0.0.6-alpha.2 — carried the markPlanButtonsFinished fallback that retired an unexecuted plan button after any later turn)
+194f3518e4f0c5cd543d6f9d022ae98ec170317826e08549cab7195f32c69aa5  Catalase-Setup-0.0.6-alpha.2.exe (built 2026-11-14; release channels, strict SemVer, plan-button state fixes, Help > Documentation; main-process 81/81, regression 5/5, health 0 errors)
