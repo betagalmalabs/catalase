@@ -36,7 +36,7 @@ def test_claude_code_cli_is_not_sent_to_litellm(client, monkeypatch, tmp_path):
         called["litellm"] = True
         raise AssertionError("claude-code-cli must never reach litellm")
 
-    async def fake_stream_agent_chat(*, message, root, permission_mode="manual", model=None):
+    async def fake_stream_agent_chat(*, message, root, permission_mode="manual", model=None, cli_profile_home=None):
         yield ("agent_text", "done")
 
     monkeypatch.setattr(main, "agent_completion", fake_agent_completion)
@@ -59,7 +59,7 @@ def test_claude_code_cli_tool_events_reach_the_client(client, monkeypatch, tmp_p
     """The CLI runs its own tools; their events must be translated into
     Catalase's protocol so the chat panel can render them."""
 
-    async def fake_stream_agent_chat(*, message, root, permission_mode="manual", model=None):
+    async def fake_stream_agent_chat(*, message, root, permission_mode="manual", model=None, cli_profile_home=None):
         yield ("agent_text", "I will write that file.")
         yield ("tool_call_proposed", {
             "id": "t1", "name": "Write", "arguments": {"file_path": "a.txt"},
@@ -98,7 +98,7 @@ def test_claude_code_cli_agent_turn_persists_the_assistant_reply(client, monkeyp
     where every reply should have been. Claude Code (Pro/Max) routes through
     exactly this branch, so any Agent-mode session using it lost its entire
     assistant-side history."""
-    async def fake_stream_agent_chat(*, message, root, permission_mode="manual", model=None):
+    async def fake_stream_agent_chat(*, message, root, permission_mode="manual", model=None, cli_profile_home=None):
         yield ("agent_text", "I looked at the pages and found ")
         yield ("agent_text", "3 issues with the robots.txt file.")
 
@@ -127,7 +127,7 @@ def test_cli_tool_calls_are_marked_auto_approved(client, monkeypatch, tmp_path):
     """The CLI executes internally — Catalase cannot gate each call, so a
     proposal must never render an Accept button that would do nothing."""
 
-    async def fake_stream_agent_chat(*, message, root, permission_mode="manual", model=None):
+    async def fake_stream_agent_chat(*, message, root, permission_mode="manual", model=None, cli_profile_home=None):
         yield ("tool_call_proposed", {
             "id": "t1", "name": "Write", "arguments": {},
             "risk": "low", "auto_approved": True, "diff_preview": None,
@@ -349,7 +349,7 @@ def test_plan_mode_with_a_cli_model_asks_the_cli_not_litellm(client, monkeypatch
         called["litellm"] = True
         raise AssertionError("Plan mode with a CLI model must never reach litellm")
 
-    async def fake_stream_chat(*, message, model=None):
+    async def fake_stream_chat(*, message, model=None, cli_profile_home=None):
         assert "design a widget" in message
         yield "1. Create widget.html\n2. Add styles"
 

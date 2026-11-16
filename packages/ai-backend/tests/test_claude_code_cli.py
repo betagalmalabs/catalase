@@ -630,7 +630,7 @@ def test_translate_agent_event_successful_tool_result_still_keys_as_result():
 
 
 # ---------------------------------------------------------------------------
-# T1–T4 — Negative tests for auth_logout() (Issue 3, commit d92427b)
+# T1-T4 - Negative tests for auth_logout() (Issue 3, commit d92427b)
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio

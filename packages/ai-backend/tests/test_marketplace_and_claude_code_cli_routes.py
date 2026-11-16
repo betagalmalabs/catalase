@@ -56,7 +56,7 @@ def test_claude_code_cli_install_stream(client, monkeypatch):
 
 
 def test_chat_dispatches_to_claude_code_cli_for_that_model_id(client, monkeypatch):
-    async def fake_stream_chat(*, message: str, model=None, images=None, root=None, timeout=120.0):
+    async def fake_stream_chat(*, message: str, model=None, images=None, root=None, timeout=120.0, cli_profile_home=None):
         yield "hello "
         yield "from claude code cli"
 
@@ -126,7 +126,7 @@ def test_marketplace_install_known_model_streams_ollama_pull_progress(client, mo
 
 
 # ---------------------------------------------------------------------------
-# T5–T9 — Negative tests for POST /claude-code-cli/auth-logout (Issue 3)
+# T5-T9 - Negative tests for POST /claude-code-cli/auth-logout (Issue 3)
 # ---------------------------------------------------------------------------
 
 def test_auth_logout_route_returns_ok_false_when_cli_not_installed(client, monkeypatch):

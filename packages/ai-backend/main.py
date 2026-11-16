@@ -65,6 +65,7 @@ from completion import DEFAULT_MODEL as COMPLETION_DEFAULT_MODEL
 from completion import LATENCY_EXPECTATIONS as COMPLETION_LATENCY_EXPECTATIONS
 from completion import complete as complete_inline
 from cost_tracker import CostTracker
+from entitlements import probe_entitlement
 from errors import classify_exception
 from litellm_adapter import (
     EFFORT_CAPABLE_MODEL_PREFIXES,
@@ -85,9 +86,9 @@ from marketplace import listing_to_dict as marketplace_listing_to_dict
 from marketplace import load_custom_catalog, save_custom_catalog
 from mcp_client import get_mcp_manager
 from mcp_client import load_server_configs as load_mcp_server_configs
+from model_catalog import get_catalog as get_model_catalog
+from model_catalog import get_catalog_version as get_model_catalog_version
 from ollama_client import OllamaClient
-from entitlements import EntitlementStatus, probe_entitlement
-from model_catalog import get_catalog as get_model_catalog, get_catalog_version as get_model_catalog_version
 from openrouter_discovery import get_openrouter_models
 from pmp_store import PMPStore
 from repo_map import RepoMap, build_project, update_file

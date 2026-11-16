@@ -6,8 +6,10 @@ on:
   workflow_dispatch:
 
 # One tag, one release. Push a tag that equals package.json's version
-# (currently v0.0.1-alpha) and this workflow:
-#   1. checks the tag, package.json and the backend agree, and runs the tests
+# (for example v0.0.6-alpha.2) and this workflow:
+#   1. checks the tag, package.json and the backend agree, and runs every
+#      gate in ci.yml (lint, backend tests, secret scan, extension build,
+#      desktop tests and the Electron smoke test)
 #   2. builds the Windows installer (signed when signing is configured)
 #   3. builds the Linux AppImage + deb and starts the packaged backend
 #   4. attaches everything, including the auto-updater feed files, to a
@@ -30,9 +32,15 @@ env:
   CATALASE_SIGNING: ${{ vars.CATALASE_SIGNING }}
 
 jobs:
+  # The same gates a pull request must pass. Nothing is built unless they do.
+  ci:
+    name: CI gates
+    uses: ./.github/workflows/ci.yml
+
   check:
     name: Version + tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       label: ${{ steps.meta.outputs.label }}
     steps:
@@ -63,8 +71,9 @@ jobs:
 
   windows:
     name: Windows installer
-    needs: check
+    needs: [check, ci]
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -142,8 +151,12 @@ jobs:
           # A space in a file name becomes a dot on GitHub, so the feed would
           # point at a file that does not exist and every update would 404.
           if ls | grep -q ' '; then echo "::error::A release file name contains a space."; exit 1; fi
-          test -f alpha.yml || { echo "::error::alpha.yml (the updater feed) was not produced. Is the version a -alpha prerelease?"; exit 1; }
-          grep -q "Catalase-Setup-" alpha.yml || { echo "::error::alpha.yml does not reference the installer."; exit 1; }
+          # The feed is named for the channel in the version (alpha.yml for
+          # -alpha, latest.yml for a stable release); same rule as the app.
+          CH=$(node -p "const c=require('../main/releaseChannel.js').channelOf(require('../package.json').version); c==='stable'?'latest':c")
+          FEED="$CH.yml"
+          test -f "$FEED" || { echo "::error::$FEED (the updater feed) was not produced."; exit 1; }
+          grep -q "Catalase-Setup-" "$FEED" || { echo "::error::$FEED does not reference the installer."; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -156,8 +169,11 @@ jobs:
 
   linux:
     name: Linux installers (AppImage + deb)
-    needs: check
-    runs-on: ubuntu-latest
+    needs: [check, ci]
+    # ubuntu-22.04 (glibc 2.35), not ubuntu-latest: a PyInstaller binary only
+    # starts on a target whose glibc is >= the build machine's.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -167,9 +183,10 @@ jobs:
         with:
           # Pinned deliberately. A PyInstaller binary only starts on a
           # target whose glibc is >= the build machine's, so building on a
-          # newer base silently breaks older distros. This mirrors the
-          # python:3.12-bookworm pin in Dockerfile.build-linux; ubuntu-22.04
-          # is glibc 2.35, which covers Ubuntu 22.04+, Debian 12+, Fedora.
+          # newer base silently breaks older distros. The runner is pinned
+          # to ubuntu-22.04 (glibc 2.35), which covers Ubuntu 22.04+,
+          # Debian 12+ and Fedora. Dockerfile.build-linux pins
+          # python:3.12-bookworm for local builds.
           python-version: "3.12"
 
       - name: Freeze the ai-backend
@@ -186,6 +203,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           npm ci
+          npm run build-info
           npm run dist:linux
 
       - name: Check the packaged app
@@ -197,7 +215,9 @@ jobs:
         run: |
           ls -l
           if ls | grep -q ' '; then echo "::error::A release file name contains a space."; exit 1; fi
-          test -f alpha-linux.yml || { echo "::error::alpha-linux.yml (the updater feed) was not produced."; exit 1; }
+          CH=$(node -p "const c=require('../main/releaseChannel.js').channelOf(require('../package.json').version); c==='stable'?'latest':c")
+          FEED="$CH-linux.yml"
+          test -f "$FEED" || { echo "::error::$FEED (the updater feed) was not produced."; exit 1; }
 
       - name: Verify the packaged backend actually starts
         run: |
@@ -227,8 +247,9 @@ jobs:
 
   release:
     name: Draft GitHub Release
-    needs: [check, windows, linux]
+    needs: [check, ci, windows, linux]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: startsWith(github.ref, 'refs/tags/')
     steps:
       - uses: actions/download-artifact@v4
@@ -248,7 +269,9 @@ jobs:
           files: artifacts/*
           name: Catalase ${{ needs.check.outputs.label }}
           draft: true
-          prerelease: true
+          # A version with a suffix (-alpha.N) is a prerelease; a plain
+          # MAJOR.MINOR.PATCH is not.
+          prerelease: ${{ contains(github.ref_name, '-') }}
           body: |
             ## Catalase ${{ needs.check.outputs.label }} (`${{ github.ref_name }}`)
 

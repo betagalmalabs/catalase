@@ -281,7 +281,6 @@ def test_load_project_instructions_returns_none_for_none_root():
 def test_model_input_prefixed_when_catalase_md_present(tmp_path):
     """Verify the string that _handle_chat builds when a CATALASE.md is present."""
     _write(tmp_path, "CATALASE.md", "Do only good things.")
-    instructions = _load(str(tmp_path))
     # Simulate what _handle_chat does
     message = "Hello, world"
     model_input = message

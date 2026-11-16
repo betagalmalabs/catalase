@@ -30,6 +30,8 @@ import re
 import shutil
 import tempfile
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from pathlib import Path
 
 
 def _env_for_profile_home(home_override: str | None) -> dict[str, str] | None:
@@ -54,8 +56,6 @@ def _env_for_profile_home(home_override: str | None) -> dict[str, str] | None:
         env["XDG_CONFIG_HOME"] = os.path.join(home_override, ".config")
         env["XDG_DATA_HOME"] = os.path.join(home_override, ".local", "share")
     return env
-from dataclasses import dataclass
-from pathlib import Path
 
 MODEL_ID = "claude-code-cli"
 
@@ -298,13 +298,15 @@ async def stream_chat(
     pattern stream_agent_chat already uses) -- without this, the CLI ran
     from wherever the Python process happened to start, which is neither
     guaranteed nor meaningful for a request scoped to the user's project."""
+    # Checked before looking for the CLI: it needs no CLI, and the answer
+    # must not depend on whether `claude` happens to be installed.
+    if images and not root:
+        yield IMAGES_NEED_WORKSPACE_MESSAGE
+        return
+
     exe = _claude_executable()
     if not exe:
         yield CLI_NOT_FOUND_MESSAGE
-        return
-
-    if images and not root:
-        yield IMAGES_NEED_WORKSPACE_MESSAGE
         return
 
     cli_model = model if model in CLI_MODEL_ALIASES else DEFAULT_CLI_MODEL_ALIAS

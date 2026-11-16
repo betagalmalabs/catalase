@@ -78,7 +78,7 @@ def test_a6_positive_images_reach_cli_with_alias_suffixed_model(client, monkeypa
     after the first fix attempt."""
     seen = {}
 
-    async def fake_stream_chat(*, message, model=None, images=None, root=None, timeout=120.0):
+    async def fake_stream_chat(*, message, model=None, images=None, root=None, timeout=120.0, cli_profile_home=None):
         seen["images"] = images
         seen["root"] = root
         yield "described"
@@ -105,7 +105,7 @@ def test_a6_positive_images_reach_cli_with_bare_model_id(client, monkeypatch, tm
     why it passed while the suffixed form was broken. Keep both covered."""
     seen = {}
 
-    async def fake_stream_chat(*, message, model=None, images=None, root=None, timeout=120.0):
+    async def fake_stream_chat(*, message, model=None, images=None, root=None, timeout=120.0, cli_profile_home=None):
         seen["images"] = images
         yield "described"
 
@@ -169,7 +169,7 @@ def test_a6_negative_text_only_cli_chat_still_works(client, monkeypatch):
     stdin touches EVERY cli chat, not just image ones."""
     seen = {}
 
-    async def fake_stream_chat(*, message, model=None, images=None, root=None, timeout=120.0):
+    async def fake_stream_chat(*, message, model=None, images=None, root=None, timeout=120.0, cli_profile_home=None):
         seen["images"] = images
         yield "hello"
 

@@ -18,7 +18,6 @@ import logging
 import sys
 import time
 from pathlib import Path
-from typing import Any
 
 logger = logging.getLogger("catalase.ai-backend.model_catalog")
 
@@ -131,7 +130,7 @@ def _merge(baseline: list[dict], remote: list[dict] | None) -> list[dict]:
 # --- Public API --------------------------------------------------------------
 
 async def get_catalog(*, force_refresh: bool = False) -> list[dict]:
-    """Return the merged model list (baseline ∪ remote if URL is set).
+    """Return the merged model list (baseline plus remote if URL is set).
 
     For 0.0.3-alpha this always returns the baseline because
     REMOTE_CATALOG_URL is None. When the URL is set, remote models are

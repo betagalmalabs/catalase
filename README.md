@@ -1,6 +1,6 @@
 # Catalase
 
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![GitHub release](https://img.shields.io/github/v/release/betagalmalabs/catalase)](https://github.com/betagalmalabs/catalase/releases) [![CI](https://img.shields.io/github/actions/workflow/status/betagalmalabs/catalase/ci.yml?branch=main&label=CI)](https://github.com/betagalmalabs/catalase/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![GitHub release](https://img.shields.io/github/v/release/betagalmalabs/catalase?include_prereleases&sort=semver)](https://github.com/betagalmalabs/catalase/releases) [![CI](https://img.shields.io/github/actions/workflow/status/betagalmalabs/catalase/ci.yml?branch=main&label=CI)](https://github.com/betagalmalabs/catalase/actions/workflows/ci.yml)
 
 An AI code editor that runs models on your machine by default, and uses a cloud model only when you tell it to.
 

@@ -86,7 +86,7 @@ def test_images_reach_claude_code_cli_as_temp_file_paths(client, monkeypatch, tm
     be rejected the way it used to be before this was wired up."""
     seen = {}
 
-    async def fake_claude_code_cli_stream_chat(*, message, model=None, images=None, root=None, timeout=120.0):
+    async def fake_claude_code_cli_stream_chat(*, message, model=None, images=None, root=None, timeout=120.0, cli_profile_home=None):
         seen["images"] = images
         seen["message"] = message
         seen["root"] = root
@@ -122,7 +122,7 @@ def test_images_reach_claude_code_cli_with_model_alias_suffix(client, monkeypatc
     bug, since it has no colon at all."""
     seen = {}
 
-    async def fake_claude_code_cli_stream_chat(*, message, model=None, images=None, root=None, timeout=120.0):
+    async def fake_claude_code_cli_stream_chat(*, message, model=None, images=None, root=None, timeout=120.0, cli_profile_home=None):
         seen["images"] = images
         yield "described"
 
