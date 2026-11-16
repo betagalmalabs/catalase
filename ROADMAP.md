@@ -36,7 +36,7 @@ Catalase is a lightweight Electron + Monaco shell built from scratch (`apps/desk
 |---|---|---|
 | Chat | Streaming chat with clickable `file.ext:NNN` references, task modes, image attachment, side questions (`/btw`), `@` file mentions, `Alt+K` code references | Image attachment does not reach agent mode |
 | Inline suggestions | Ghost-text completion against a local model (default `qwen2.5-coder:1.5b`) | Local-only by construction. The 200 ms target is not met on CPU-only hardware (see 3.1) |
-| Agent mode | Tool calling (read, write, list, shell) confined to the workspace, with four permission modes: Manual, Auto, Edit Automatically, Plan. Per-action undo for file writes | Plan text cannot be edited before execution. Undo covers single writes, not a whole turn |
+| Agent mode | Tool calling (read, write, list, shell) confined to the workspace, with a Chat / Agent / Plan mode selector and three permission levels (Ask before every change, Ask only for risky changes, Don't ask). Per-action undo for file writes | Plan text cannot be edited before execution. Undo covers single writes, not a whole turn |
 | Models | Model selector grouped by cloud, subscription and local; per-task model overrides; fallback across providers on rate limits and outages | |
 | Routing | Rules-based classifier (REALTIME / STANDARD / ADVANCED / EXPERT) used when the model is set to Auto | Rules only, no ML. An explicit model pick always wins |
 | Providers | API keys for Anthropic, OpenAI, Google, Zhipu and OpenRouter, stored in the OS keychain. Subscription CLIs (Claude Code, Copilot, Codex, Gemini, Qwen, Amazon Q, opencode) driven as subprocesses | Catalase never reads or stores subscription credentials |
@@ -93,7 +93,7 @@ A local main model never delegates to a cloud model. A sub-agent on another prov
 - **Fail-open:** any error inside the harness gives the turn the prompt it had before the harness existed.
 - **Off switch:** Settings > Harness, or `CATALASE_HARNESS_DISABLED=1`.
 - **Local-first:** the default router talks only to `localhost`.
-- **Sub-agents are read-only.** Under Manual, a delegation asks first and allows file reads only. Under Auto and Edit Automatically it may also run the shell commands the existing classifier calls low risk.
+- **Sub-agents are read-only.** Under "Ask before every change", a delegation asks first and allows file reads only. Under "Ask only for risky changes" and "Don't ask" it may also run the shell commands the existing classifier calls low risk.
 - **Left alone:** subscription CLIs, side questions, inline completion, commit-message and PR generation.
 
 ### 2.5 Verified, and not

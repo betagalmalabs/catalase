@@ -33,7 +33,7 @@ OUT="$DIR/SHA256SUMS.txt"
 # Sorted (ls is locale-dependent, hence LC_ALL=C) and restricted to the
 # distributable types, matching make-checksums.ps1 and the CI workflow's
 # `sha256sum *.exe *.AppImage *.deb` set.
-( cd "$DIR" && LC_ALL=C ls * | grep -E '\.(exe|appimage|deb|dmg|zip)$' | LC_ALL=C sort | xargs $HASH_CMD > "$OUT" )
+( cd "$DIR" && LC_ALL=C ls * | grep -iE '\.(exe|appimage|deb|dmg|zip)$' | LC_ALL=C sort | xargs $HASH_CMD > "$OUT" )
 
 echo "Wrote $OUT"
 cat "$OUT"

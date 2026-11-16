@@ -3,9 +3,10 @@
 The baseline JSON (data/model_catalog_baseline.json) ships with the installer
 and is always authoritative for 0.0.3-alpha. The remote-fetch path is wired
 but gated behind REMOTE_CATALOG_URL = None so it never fires until the
-Catalase website is live. When that happens, set:
+catalog endpoint is live and verified (see the comment at
+REMOTE_CATALOG_URL: the domain must be owned and verified first). Then set:
 
-    REMOTE_CATALOG_URL = "https://catalase.io/models/catalog.json"
+    REMOTE_CATALOG_URL = "https://catalase.dev/models/catalog.json"
 
 and bump MIN_CATALOG_SCHEMA_VERSION if the schema changed — no other code
 needs to change.
@@ -24,6 +25,12 @@ logger = logging.getLogger("catalase.ai-backend.model_catalog")
 # --- Configuration -----------------------------------------------------------
 
 # Set to a real URL to activate remote catalog fetching.
+#
+# DO NOT ENABLE until the domain in the URL is owned by the project AND the
+# endpoint has been verified to serve a valid catalog over HTTPS. This URL
+# feeds model entries that users can install, so a lapsed or squatted domain
+# would let a third party publish what Catalase offers. Leave as None until
+# both checks have been done and recorded (e.g. in docs/RELEASING.md).
 REMOTE_CATALOG_URL: str | None = None
 
 # Cache location for remote fetch results (not used while URL is None).

@@ -148,14 +148,14 @@ Z.ai Coding Plan keys are served from a different host than pay-as-you-go keys, 
 
 ## Agent mode
 
-Agent mode lets the model read files, write files and run commands in the open project. Choose how much it may do without asking:
+Agent mode lets the model read files, write files and run commands in the open project. Pick **Agent** from the mode dropdown (**Chat** only answers and never touches your files; **Plan** writes a plan first), then choose how much it may do without asking:
 
-| Mode | Behaviour |
+| Setting | Behaviour |
 |---|---|
-| **Manual** | Every action needs your approval |
-| **Auto** | Low-risk actions run; risky ones still ask |
-| **Edit Automatically** | Everything runs immediately |
-| **Plan** | The model proposes a plan; nothing runs until you approve it |
+| **Ask before every change** | Every action needs your approval |
+| **Ask only for risky changes** | Low-risk actions run; risky ones still ask |
+| **Don't ask — make changes right away** | Everything runs immediately |
+| **Plan** (mode) | The model proposes a plan; nothing runs until you click **Execute plan** |
 
 You can change the mode while a task is running, and undo any file write with one action.
 
@@ -185,7 +185,6 @@ Catalase is alpha software (0.0.6-alpha.2). The most important gaps are below; t
 | Some cloud paths unverified | Paid API-key calls, budget-cap behavior at real spend, subscription CLIs and local-only mode are not verified end to end. |
 | Some actions cannot be cancelled | Ollama pull, CLI install, Test Key and MCP connect. |
 | Approval modes and Undo not verified end to end | Start a session branch before a large task so changes are easy to discard. |
-| `/diff` does nothing (open, B12) | Click the file in Source Control to open its diff. |
 | MCP is configured by file only | Edit `.catalase/mcp_servers.json`; there is no management screen. Two same-named tools on one server break. |
 | Agent features not present | No multi-agent runs, per-task worktrees, skills, hooks, plugins, headless mode or SDK, or web search tool. |
 | Conversation gaps | Rewind and Fork work on chat turns only, not Agent turns. No permanent delete, context compaction or session export. |

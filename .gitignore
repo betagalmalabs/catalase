@@ -57,6 +57,12 @@ release/RELEASE_NOTES_0.0.6-alpha.2.md
 release/FEATURE_SUMMARY_0.0.6-alpha.2.md
 release/public-exclude.txt
 release/publish-public.sh
+release/CI-APPROACH.md
+release/out/
+release/wsl-prep-linux.sh
+release/linux-docker-build.sh
+release/wsl-prep.ps1
+release/wsl-build-linux.ps1
 
 # Credential and signing-key files. release/public-exclude.txt relies on these
 # being ignored here too, so one can never be committed by accident.

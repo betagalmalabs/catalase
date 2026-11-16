@@ -1,0 +1,124 @@
+name: Scheduled checks
+
+on:
+  schedule:
+    # Weekly, Monday 06:00 UTC. Covers the two Risk Register items that
+    # rot silently rather than failing loudly: provider pricing drift and
+    # provider API drift.
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  price-table-staleness:
+    name: Pricing table freshness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check how old the pricing table is
+        id: check
+        working-directory: packages/ai-backend
+        run: |
+          # Providers change prices without notice (Risk Register, Section
+          # 11). A stale table silently mis-reports spend, and a budget cap
+          # built on wrong numbers is worse than no cap because the user
+          # trusts it. This does NOT scrape provider sites — pricing pages
+          # are unstructured marketing HTML and a scraper that silently
+          # mis-parses one would be worse than a human reminder.
+          AGE=$(python -c "import cost_tracker; print(cost_tracker.price_table_age_days())")
+          STALE=$(python -c "import cost_tracker; print(int(cost_tracker.price_table_is_stale()))")
+          echo "age=$AGE" >> "$GITHUB_OUTPUT"
+          echo "stale=$STALE" >> "$GITHUB_OUTPUT"
+          echo "Pricing table is $AGE days old."
+
+      - name: Open a tracking issue if the table is stale
+        if: steps.check.outputs.stale == '1'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const age = '${{ steps.check.outputs.age }}';
+            const title = 'Pricing table needs re-verification';
+            const existing = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo,
+              state: 'open', labels: 'pricing',
+            });
+            if (existing.data.some(i => i.title === title)) {
+              core.info('Tracking issue already open; not filing a duplicate.');
+              return;
+            }
+            await github.rest.issues.create({
+              owner: context.repo.owner, repo: context.repo.repo,
+              title, labels: ['pricing'],
+              body: [
+                `\`PRICE_PER_1K_TOKENS\` in \`packages/ai-backend/cost_tracker.py\` was last verified ${age} days ago.`,
+                '',
+                'Check each priced model against the provider\'s current published rate, update the table,',
+                'and bump `PRICE_TABLE_LAST_VERIFIED`.',
+                '',
+                'This matters because the budget cap is enforced against these numbers — if they are wrong,',
+                'the cap silently enforces the wrong limit and the user has no way to know.',
+              ].join('\n'),
+            });
+
+  provider-api-drift:
+    name: Provider API drift (nightly integration)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install
+        working-directory: packages/ai-backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio
+
+      - name: Run the adapter suite against the pinned LiteLLM
+        working-directory: packages/ai-backend
+        run: python -m pytest tests/test_litellm_adapter.py tests/test_coding_plan_providers.py -v
+
+      - name: Live provider reachability
+        working-directory: packages/ai-backend
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+        run: |
+          # Only runs where a key secret is configured. Without one this
+          # step reports "skipped" rather than passing, because a green
+          # check that tested nothing is worse than an obvious gap.
+          if [ -z "$ANTHROPIC_API_KEY" ] && [ -z "$ZHIPU_API_KEY" ]; then
+            echo "::notice::No provider key secrets configured — live reachability NOT verified."
+            exit 0
+          fi
+          python - <<'PY'
+          import asyncio, os, sys
+          from litellm_adapter import test_key
+
+          async def main():
+              failures = []
+              for provider, env in (("anthropic", "ANTHROPIC_API_KEY"), ("zhipu", "ZHIPU_API_KEY")):
+                  key = os.environ.get(env)
+                  if not key:
+                      print(f"{provider}: no key configured, skipping")
+                      continue
+                  try:
+                      model = await test_key(provider=provider, api_key=key)
+                      print(f"{provider}: OK via {model}")
+                  except Exception as exc:
+                      failures.append(f"{provider}: {type(exc).__name__}: {exc}")
+              if failures:
+                  print("::error::Provider reachability failed:\n" + "\n".join(failures))
+                  sys.exit(1)
+
+          asyncio.run(main())
+          PY

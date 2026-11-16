@@ -143,6 +143,29 @@ Run from the repo root:
 Prerequisites: Python 3.12, Node.js 24.x.  
 See `docs/RELEASING.md` for signing, CI workflow, and Linux/macOS builds.
 
+### Linux binaries from Windows (WSL2 + Docker)
+
+```powershell
+.\release\wsl-prep.ps1          # once: checks WSL, installs git/rsync/Docker in the distro, pulls base images
+.\release\wsl-build-linux.ps1   # builds backend, AppImage and .deb; output in release\out\linux
+```
+
+The build copies a clean tree onto the Linux filesystem, runs the pinned Debian 12 containers,
+probes the frozen backend, and writes `SHA256SUMS.txt`. On a Linux host or CI agent run
+`release/linux-docker-build.sh` directly (`--help` lists options). Use `-DryRun` to preview.
+To build from Git instead of the working folder (clean checkout, exact tag possible), save credentials once:
+
+```powershell
+.\release\wsl-prep.ps1 -ConfigureGit                 # prompts for username and PAT (hidden)
+.\release\wsl-build-linux.ps1 -GitPull               # fetches the saved branch and builds it
+.\release\wsl-build-linux.ps1 -GitPull -Ref v0.0.6-alpha.2
+```
+
+The PAT is stored only inside the WSL distro (`~/.config/catalase-build/`, mode 600), never in this repo.
+Use a fine-grained, read-only, expiring token scoped to this one repository.
+
+The PowerShell wrappers have not been run on Windows yet; the bash scripts were tested only against a stub Docker.
+
 ---
 
 ## Checksums

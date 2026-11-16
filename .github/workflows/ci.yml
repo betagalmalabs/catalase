@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  ai-backend-lint:
+    name: ai-backend (ruff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ruff
+        run: pip install ruff~=0.16.0
+      - name: Run ruff
+        working-directory: packages/ai-backend
+        run: ruff check .
+
+  ai-backend-tests:
+    name: ai-backend (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        working-directory: packages/ai-backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio
+      - name: Run tests
+        working-directory: packages/ai-backend
+        run: python -m pytest tests/ -v
+
+  secret-scan:
+    name: no committed API keys
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan tracked files for provider key patterns
+        run: |
+          # Section 15 Quality Bar: keys live in the OS keychain via
+          # Electron safeStorage, never in a file. This gate fails the
+          # build if a real key shape ever lands in the repo — cheap
+          # insurance against the most damaging kind of accidental commit.
+          #
+          # Scans tracked files only: node_modules and build output are
+          # full of unrelated high-entropy strings and would drown the
+          # signal in false positives.
+          set -o pipefail
+          PATTERNS='sk-ant-api[0-9]{2}-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|AIza[0-9A-Za-z_-]{35}|sk-or-v1-[a-f0-9]{40,}|[0-9a-f]{32}\.[A-Za-z0-9]{16}'
+          if git ls-files -z | xargs -0 grep -nEI "$PATTERNS" 2>/dev/null | grep -v '^\.github/workflows/ci\.yml:'; then
+            echo "::error::A string matching a provider API-key pattern is committed. Rotate the key immediately, then remove it from the repo and its history."
+            exit 1
+          fi
+          echo "No API-key patterns found in tracked files."
+
+  vscode-extension-build:
+    name: apps/vscode-extension (typecheck + build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.18.0"
+      - name: Install dependencies
+        working-directory: apps/vscode-extension
+        run: npm install
+      - name: Typecheck
+        working-directory: apps/vscode-extension
+        run: npx tsc --noEmit
+      - name: Build
+        working-directory: apps/vscode-extension
+        run: npm run build
+      # test:unit needs a live ai-backend (+ Ollama for a local model) —
+      # not available in CI, same honest caveat as desktop-build-and-smoke
+      # below for its AI-dependent smoke assertions. Typecheck + build is
+      # the CI-appropriate bar; the real end-to-end WS test is run locally.
+
+  desktop-build-and-smoke:
+    name: apps/desktop (build + Electron smoke test)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.18.0"
+      - name: Install dependencies
+        working-directory: apps/desktop
+        run: npm install
+      - name: Build renderer
+        working-directory: apps/desktop
+        run: npm run build:renderer
+      - name: Run promptDetector unit tests
+        working-directory: apps/desktop
+        run: npm run test:unit
+      - name: Color tokens clear their WCAG floor
+        working-directory: apps/desktop
+        run: npm run check:contrast
+      - name: Run headless smoke test
+        working-directory: apps/desktop
+        run: npm run test:smoke
+        env:
+          # The chat/cost-meter/VCM assertions in the smoke suite are
+          # skipped gracefully (WARN, not FAIL) when the ai-backend isn't
+          # reachable — CI doesn't run a live Ollama daemon, so those
+          # checks won't all fire here, but every non-AI-dependent
+          # assertion (editor, tabs, file tree, git panel, terminal,
+          # prompt detection, settings) still runs for real.
+          CI: "true"

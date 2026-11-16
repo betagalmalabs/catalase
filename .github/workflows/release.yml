@@ -1,0 +1,267 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+# One tag, one release. Push a tag that equals package.json's version
+# (currently v0.0.1-alpha) and this workflow:
+#   1. checks the tag, package.json and the backend agree, and runs the tests
+#   2. builds the Windows installer (signed when signing is configured)
+#   3. builds the Linux AppImage + deb and starts the packaged backend
+#   4. attaches everything, including the auto-updater feed files, to a
+#      DRAFT prerelease. Smoke-test the installer, then click Publish.
+#
+# electron-updater only sees PUBLISHED, non-draft releases, so nothing
+# updates itself until you publish. The updater feed also needs the repo
+# (or its releases) to be public: unauthenticated update checks cannot read
+# a private repo. See docs/RELEASING.md.
+#
+# SIGNING (Windows) is off until you set the repository variable
+# CATALASE_SIGNING to "azure" or "cert" -- see docs/RELEASING.md for the
+# variables and secrets each needs. Unsigned builds still work; Windows
+# SmartScreen will show "unknown publisher". macOS is not built.
+
+permissions:
+  contents: write
+
+env:
+  CATALASE_SIGNING: ${{ vars.CATALASE_SIGNING }}
+
+jobs:
+  check:
+    name: Version + tests
+    runs-on: ubuntu-latest
+    outputs:
+      label: ${{ steps.meta.outputs.label }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.18.0"
+      - name: Tag, package.json and backend versions agree
+        working-directory: apps/desktop
+        run: node scripts/check-version-sync.js
+      - name: Color tokens clear their WCAG floor
+        working-directory: apps/desktop
+        run: node scripts/check-contrast.js
+      # The name people see (package.json "releaseLabel"), read once so the
+      # release title and notes can never drift from it.
+      - name: Read the release label
+        id: meta
+        working-directory: apps/desktop
+        run: echo "label=$(node -p "require('./package.json').releaseLabel")" >> "$GITHUB_OUTPUT"
+      - name: Install
+        working-directory: apps/desktop
+        run: npm ci --ignore-scripts
+      - name: Main-process and unit tests
+        working-directory: apps/desktop
+        run: |
+          npm run test:main
+          npm run test:unit
+
+  windows:
+    name: Windows installer
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.18.0"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Freeze the ai-backend
+        working-directory: packages/ai-backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+          python build_ai_backend.py
+
+      # electron-builder signs the installer and app executable but not the
+      # PyInstaller backend that ships beside them. An unsigned helper exe is
+      # what Defender and SmartScreen tend to flag separately, so sign it first.
+      - name: Sign ai-backend.exe (Azure Artifact Signing)
+        if: env.CATALASE_SIGNING == 'azure'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.CATALASE_AZURE_ENDPOINT }}
+          signing-account-name: ${{ vars.CATALASE_AZURE_ACCOUNT }}
+          certificate-profile-name: ${{ vars.CATALASE_AZURE_PROFILE }}
+          files: ${{ github.workspace }}\packages\ai-backend\dist\ai-backend.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Build installer
+        working-directory: apps/desktop
+        env:
+          CATALASE_AZURE_ENDPOINT: ${{ vars.CATALASE_AZURE_ENDPOINT }}
+          CATALASE_AZURE_ACCOUNT: ${{ vars.CATALASE_AZURE_ACCOUNT }}
+          CATALASE_AZURE_PROFILE: ${{ vars.CATALASE_AZURE_PROFILE }}
+          CATALASE_PUBLISHER_NAME: ${{ vars.CATALASE_PUBLISHER_NAME }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          npm ci
+          npm run dist:win
+
+      # What the unit tests cannot see: files the packaging rules stripped
+      # that the installed app needs at run time.
+      - name: Check the packaged app
+        working-directory: apps/desktop
+        run: node scripts/check-packaged-app.js dist/win-unpacked/resources
+
+      - name: Verify signature (when signing is on)
+        if: env.CATALASE_SIGNING != ''
+        shell: pwsh
+        run: |
+          $bad = @()
+          Get-ChildItem apps/desktop/dist/*.exe | ForEach-Object {
+            $sig = Get-AuthenticodeSignature $_.FullName
+            Write-Host "$($_.Name): $($sig.Status) -- $($sig.SignerCertificate.Subject)"
+            if ($sig.Status -ne 'Valid') { $bad += $_.Name }
+          }
+          if ($bad.Count) { throw "Not validly signed: $($bad -join ', ')" }
+
+      - name: Verify the update feed
+        shell: bash
+        working-directory: apps/desktop/dist
+        run: |
+          ls -l
+          # A space in a file name becomes a dot on GitHub, so the feed would
+          # point at a file that does not exist and every update would 404.
+          if ls | grep -q ' '; then echo "::error::A release file name contains a space."; exit 1; fi
+          test -f alpha.yml || { echo "::error::alpha.yml (the updater feed) was not produced. Is the version a -alpha prerelease?"; exit 1; }
+          grep -q "Catalase-Setup-" alpha.yml || { echo "::error::alpha.yml does not reference the installer."; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            apps/desktop/dist/*.exe
+            apps/desktop/dist/*.exe.blockmap
+            apps/desktop/dist/*.yml
+            !apps/desktop/dist/builder-debug.yml
+
+  linux:
+    name: Linux installers (AppImage + deb)
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.18.0"
+      - uses: actions/setup-python@v5
+        with:
+          # Pinned deliberately. A PyInstaller binary only starts on a
+          # target whose glibc is >= the build machine's, so building on a
+          # newer base silently breaks older distros. This mirrors the
+          # python:3.12-bookworm pin in Dockerfile.build-linux; ubuntu-22.04
+          # is glibc 2.35, which covers Ubuntu 22.04+, Debian 12+, Fedora.
+          python-version: "3.12"
+
+      - name: Freeze the ai-backend
+        working-directory: packages/ai-backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+          python build_ai_backend.py
+          mkdir -p dist-linux
+          cp dist/ai-backend dist-linux/ai-backend
+
+      - name: Build installers
+        working-directory: apps/desktop
+        run: |
+          npm ci
+          npm run dist:linux
+
+      - name: Check the packaged app
+        working-directory: apps/desktop
+        run: node scripts/check-packaged-app.js dist/linux-unpacked/resources
+
+      - name: Verify the update feed
+        working-directory: apps/desktop/dist
+        run: |
+          ls -l
+          if ls | grep -q ' '; then echo "::error::A release file name contains a space."; exit 1; fi
+          test -f alpha-linux.yml || { echo "::error::alpha-linux.yml (the updater feed) was not produced."; exit 1; }
+
+      - name: Verify the packaged backend actually starts
+        run: |
+          # Contents inspection is not verification: a binary that cannot
+          # start once passed exactly that check. Launch it and hit /health.
+          chmod +x packages/ai-backend/dist-linux/ai-backend
+          ./packages/ai-backend/dist-linux/ai-backend > /tmp/backend.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:7432/health > /dev/null; then
+              echo "Backend started and answered /health."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Packaged ai-backend did not answer /health within 60s."
+          cat /tmp/backend.log
+          exit 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-installers
+          path: |
+            apps/desktop/dist/*.AppImage
+            apps/desktop/dist/*.deb
+            apps/desktop/dist/*.yml
+            !apps/desktop/dist/builder-debug.yml
+
+  release:
+    name: Draft GitHub Release
+    needs: [check, windows, linux]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: artifacts
+        run: |
+          ls -l
+          sha256sum *.exe *.AppImage *.deb > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          name: Catalase ${{ needs.check.outputs.label }}
+          draft: true
+          prerelease: true
+          body: |
+            ## Catalase ${{ needs.check.outputs.label }} (`${{ github.ref_name }}`)
+
+            Alpha software. Expect rough edges.
+
+            **Windows:** run `Catalase-Setup-*.exe`. If the build is unsigned,
+            SmartScreen shows "Windows protected your PC": choose
+            **More info**, then **Run anyway**. Verify the download against
+            `SHA256SUMS.txt` first if you like.
+
+            **Linux:** use the `.AppImage` (updates itself) or the `.deb`
+            (update by downloading the next release).
+
+            Catalase checks for updates shortly after it starts and offers
+            **Restart to update** when one is downloaded. Details:
+            docs/INSTALLING.md. macOS is not included.
