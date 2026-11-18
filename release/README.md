@@ -7,13 +7,13 @@
 **Installer:** `Catalase-Setup-0.0.6-alpha.2.exe` (512 MB, Windows x64)  
 **SHA-256:** `194f3518e4f0c5cd543d6f9d022ae98ec170317826e08549cab7195f32c69aa5`
 
-The previous `0.0.6-alpha` installer and its docs are in `archive/`.
+Installers are attached to the [GitHub release](https://github.com/betagalmalabs/catalase/releases); they are not stored in this folder.
 
 ---
 
 ## Install
 
-1. Download `Catalase-Setup-0.0.6-alpha.2.exe`
+1. Download `Catalase-Setup-0.0.6-alpha.2.exe` from the GitHub release
 2. Verify the checksum against `SHA256SUMS.txt`
 3. Run the installer — it places Catalase in `%LOCALAPPDATA%\Programs\Catalase`
 4. On first launch, Ollama must be running (`ollama serve`) with at least one model pulled
@@ -117,14 +117,15 @@ both were verified manually.
 
 | File | Description |
 |---|---|
-| `Catalase-Setup-0.0.6-alpha.2.exe` | Windows installer (current release) |
-| `Catalase-Setup-0.0.6-alpha.2.exe.blockmap` | Electron auto-updater block map |
-| `RELEASE_NOTES_0.0.6-alpha.2.md` | Full release notes with fix details |
-| `FEATURE_SUMMARY_0.0.6-alpha.2.md` | Concise feature summary |
 | `SHA256SUMS.txt` | SHA-256 checksums for all releases |
 | `alpha.yml` | Electron auto-updater feed for the alpha channel |
 | `VERSIONING.md` | Version scheme and release-channel rules |
-| `archive/` | All prior releases (0.0.1-alpha through 0.0.6-alpha) |
+| `desktop-windows.ps1` | Build the Windows installer |
+| `desktop-portable.ps1` | Build the Windows portable app |
+| `backend-windows.ps1`, `backend-portable.ps1` | Freeze the AI backend on Windows |
+| `desktop-linux.sh`, `backend-linux.sh` | Linux AppImage and `.deb`, and the Linux backend freeze |
+| `desktop-mac.sh`, `backend-mac.sh` | macOS scripts (macOS builds are not released yet) |
+| `make-checksums.ps1`, `make-checksums.sh` | Write `SHA256SUMS.txt` for a folder of installers |
 
 ---
 
@@ -142,29 +143,6 @@ Run from the repo root:
 
 Prerequisites: Python 3.12, Node.js 24.x.  
 See `docs/RELEASING.md` for signing, CI workflow, and Linux/macOS builds.
-
-### Linux binaries from Windows (WSL2 + Docker)
-
-```powershell
-.\release\wsl-prep.ps1          # once: checks WSL, installs git/rsync/Docker in the distro, pulls base images
-.\release\wsl-build-linux.ps1   # builds backend, AppImage and .deb; output in release\out\linux
-```
-
-The build copies a clean tree onto the Linux filesystem, runs the pinned Debian 12 containers,
-probes the frozen backend, and writes `SHA256SUMS.txt`. On a Linux host or CI agent run
-`release/linux-docker-build.sh` directly (`--help` lists options). Use `-DryRun` to preview.
-To build from Git instead of the working folder (clean checkout, exact tag possible), save credentials once:
-
-```powershell
-.\release\wsl-prep.ps1 -ConfigureGit                 # prompts for username and PAT (hidden)
-.\release\wsl-build-linux.ps1 -GitPull               # fetches the saved branch and builds it
-.\release\wsl-build-linux.ps1 -GitPull -Ref v0.0.6-alpha.2
-```
-
-The PAT is stored only inside the WSL distro (`~/.config/catalase-build/`, mode 600), never in this repo.
-Use a fine-grained, read-only, expiring token scoped to this one repository.
-
-The PowerShell wrappers have not been run on Windows yet; the bash scripts were tested only against a stub Docker.
 
 ---
 

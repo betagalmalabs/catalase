@@ -1,8 +1,10 @@
 # Catalase
 
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![GitHub release](https://img.shields.io/github/v/release/betagalmalabs/catalase?include_prereleases&sort=semver)](https://github.com/betagalmalabs/catalase/releases) [![CI](https://img.shields.io/github/actions/workflow/status/betagalmalabs/catalase/ci.yml?branch=main&label=CI)](https://github.com/betagalmalabs/catalase/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![GitHub release](https://img.shields.io/github/v/release/betagalmalabs/catalase?include_prereleases&sort=semver&display_name=tag&label=release)](https://github.com/betagalmalabs/catalase/releases) [![CI](https://img.shields.io/github/actions/workflow/status/betagalmalabs/catalase/ci.yml?branch=main&event=push&label=CI)](https://github.com/betagalmalabs/catalase/actions/workflows/ci.yml)
 
 An AI code editor that runs models on your machine by default, and uses a cloud model only when you tell it to.
+
+Website, user guide and downloads: **[catalase.dev](https://catalase.dev)**
 
 - **Local-first.** Autocomplete and chat run against Ollama on localhost. Inline completion never touches a cloud provider: that code path has no network client for one.
 - **Use the subscription you already pay for.** Claude Pro/Max, GLM Coding Plan, Copilot, ChatGPT Plus, Gemini, Qwen, Amazon Q, opencode.
@@ -211,6 +213,7 @@ On Windows, keep the repository on a path with no spaces. [CONTRIBUTING.md](CONT
 
 ## Project
 
+- [catalase.dev](https://catalase.dev): the website, with the user guide, downloads and the full list of known limits.
 - [ROADMAP.md](ROADMAP.md): what has shipped, what is being built, and what comes next.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to build, test and contribute.
