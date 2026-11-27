@@ -41,14 +41,61 @@ function windowsSigning() {
   return {};
 }
 
+// macOS signing, opt in with CATALASE_MAC_SIGNING=1. Needs a "Developer ID Application"
+// certificate in the login keychain (or CSC_LINK / CSC_KEY_PASSWORD) and, for
+// notarization, APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID.
+// Unset: unsigned, Gatekeeper blocks the first launch (right-click > Open).
+function macSigning() {
+  if (!process.env.CATALASE_MAC_SIGNING) return { identity: null };
+  const need = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID'];
+  const missing = need.filter((k) => !process.env[k]);
+  if (missing.length) throw new Error(`CATALASE_MAC_SIGNING is set but ${missing.join(', ')} is not.`);
+  return {
+    hardenedRuntime: true,
+    gatekeeperAssess: false,
+    entitlements: 'build/entitlements.mac.plist',
+    entitlementsInherit: 'build/entitlements.mac.plist',
+    notarize: true,
+  };
+}
+
 // Same source of truth as main/updater.js, so the feed written at build time
 // and the feed requested at run time can never disagree.
 const { channelOf } = require('./main/releaseChannel.js');
 const buildChannel = channelOf(require('./package.json').version);
 const updateChannel = buildChannel === 'stable' ? 'latest' : buildChannel;
 
+// Electron version the Linux installers are built with. The Windows build
+// keeps using whatever package.json / package-lock.json resolve (45.0.0),
+// because one lockfile can hold only one version of `electron`.
+//
+// 45.0.0 -> 45.5.0 picks up the Linux and Wayland fixes from the 45.x patch
+// releases (for example the window-creation crash on Wayland when GTK cannot
+// initialise). electron-builder downloads this exact Electron for the package
+// regardless of what is in node_modules. Change it here, or override it for one
+// build with CATALASE_ELECTRON_VERSION. Linux only: `npm run dev`, the smoke
+// test and the unit tests still run on the lockfile's version.
+const LINUX_ELECTRON_VERSION = '45.5.0';
+const buildingLinux = process.argv.includes('--linux') || process.argv.includes('-l');
+const electronVersion = process.env.CATALASE_ELECTRON_VERSION || (buildingLinux ? LINUX_ELECTRON_VERSION : undefined);
+
+// Opt-in: build the AppImage with electron-builder's newer static runtime
+// (zstd-compressed, libfuse3) instead of the default fuse2-style one, which
+// compresses with xz. On Fedora 45 / COSMIC the default AppImage took ~50 s to
+// reach app-ready and ~35 s more to open its window, because Electron's own
+// files are read through the FUSE mount; the same app run from an extracted
+// copy on disk was fine. Both toolsets are beta-or-legacy in electron-builder,
+// so this stays off unless asked for: CATALASE_APPIMAGE_TOOLSET=1.0.3
+const appimageToolset = process.env.CATALASE_APPIMAGE_TOOLSET || '';
+if (appimageToolset && !['0.0.0', '1.0.2', '1.0.3'].includes(appimageToolset)) {
+  throw new Error(`Unknown CATALASE_APPIMAGE_TOOLSET "${appimageToolset}" (use 0.0.0, 1.0.2 or 1.0.3, or leave it unset).`);
+}
+
 module.exports = {
   appId: 'dev.catalase.desktop',
+  // undefined = electron-builder reads the version from node_modules/electron.
+  ...(electronVersion ? { electronVersion } : {}),
+  ...(appimageToolset ? { toolsets: { appimage: appimageToolset } } : {}),
   productName: 'Catalase',
   copyright: 'Copyright © Catalase contributors',
   // Explicit and space-free. The default name contains a space, which
@@ -87,18 +134,21 @@ module.exports = {
   // Fails the build if the AI backend was not copied in (see the script).
   afterPack: './scripts/verify-backend-bundled.js',
 
-  // Where installed copies look for updates. Release builds use GitHub. For a
-  // local end-to-end test, set CATALASE_UPDATE_URL (for example
-  // http://localhost:8099) and the built app will read its feed from there
-  // instead. NEVER set it for a build you hand to other people: the URL is
-  // baked into the installed app.
+  // Where installed copies look for updates. OFFICIAL builds set
+  // CATALASE_UPDATE_URL to the gate (https://<gate>/v1/updates, see
+  // the website repo's services/gate and release/GATED-DISTRIBUTION.md): the gate answers only
+  // requests that carry the per-install token the user activated, so the URL
+  // is safe to bake in and no secret goes into the app. A build without it
+  // (building from source) has no update feed at all and never contacts a
+  // server. For a local end-to-end test, point it at a staging gate or a
+  // local mock; never at a URL that serves installers without authentication.
   // The feed file must be named for the channel the updater asks for.
   // main/updater.js sets u.channel from the build's own version, so an
   // -alpha.N build requests alpha.yml; without this the build emits
   // latest.yml and every alpha update check 404s.
   publish: process.env.CATALASE_UPDATE_URL
     ? [{ provider: 'generic', url: process.env.CATALASE_UPDATE_URL, channel: updateChannel }]
-    : [{ provider: 'github', owner: 'betagalmalabs', repo: 'catalase', channel: updateChannel }],
+    : null,
 
   win: {
     target: [{ target: 'nsis', arch: ['x64'] }],
@@ -133,13 +183,35 @@ module.exports = {
   mac: {
     category: 'public.app-category.developer-tools',
     target: ['dmg', 'zip'],
-    identity: null,
-    extraResources: [{ from: '../../packages/ai-backend/dist-mac', to: 'ai-backend', filter: ['ai-backend'] }],
+    // The frozen backend only runs on the CPU it was built on, so each arch has
+    // its own folder (release/build-release-mac.sh builds both). ${arch} is
+    // expanded per arch by electron-builder.
+    extraResources: [{ from: '../../packages/ai-backend/dist-mac-${arch}', to: 'ai-backend', filter: ['ai-backend'] }],
+    // The script makes build/icon.icns (sips + iconutil) on the Mac.
+    ...(require('node:fs').existsSync(require('node:path').join(__dirname, 'build', 'icon.icns')) ? { icon: 'build/icon.icns' } : {}),
+    ...macSigning(),
   },
   linux: {
-    target: ['AppImage', 'deb'],
+    // The AppImage updates itself and runs on any distro. The .deb and .rpm install
+    // unpacked on disk: on Fedora 45 / COSMIC the AppImage took ~85 s to open a window
+    // because Electron's files are read through its compressed FUSE mount, while an
+    // extracted copy was fine. Debian- and Fedora-family distros get a native package.
+    target: ['AppImage', 'deb', 'rpm'],
     category: 'Development',
-    icon: 'build/icon.png', // same mark as Windows -- Linux takes a single >=512px PNG, no .ico/.icns needed
-    extraResources: [{ from: '../../packages/ai-backend/dist-linux', to: 'ai-backend', filter: ['ai-backend'] }],
+    // A directory of NxN.png files (build/icons, generated from build/icon.png).
+    // A single 1024px PNG installs only to hicolor/1024x1024, a size icon
+    // themes do not search, so the menu and launcher showed no icon.
+    icon: 'build/icons',
+    // Wayland/WSLg groups a window under its desktop entry by app_id, which Electron
+    // takes from desktopName in package.json. syncDesktopName keeps the installed
+    // .desktop file name and StartupWMClass in step with it; without that the
+    // taskbar shows a generic icon.
+    syncDesktopName: true,
+    // Window icon at runtime (BrowserWindow.icon): build/ is not inside app.asar.
+    // The tuple form below is merged with the backend entry.
+    extraResources: [
+      { from: '../../packages/ai-backend/dist-linux', to: 'ai-backend', filter: ['ai-backend'] },
+      { from: 'build/icon.png', to: 'icon.png' },
+    ],
   },
 };

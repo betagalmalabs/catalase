@@ -6,19 +6,26 @@ on:
   workflow_dispatch:
 
 # One tag, one release. Push a tag that equals package.json's version
-# (for example v0.0.6-alpha.2) and this workflow:
+# (for example v1.0.0-alpha.1) and this workflow:
 #   1. checks the tag, package.json and the backend agree, and runs every
 #      gate in ci.yml (lint, backend tests, secret scan, extension build,
 #      desktop tests and the Electron smoke test)
-#   2. builds the Windows installer (signed when signing is configured)
-#   3. builds the Linux AppImage + deb and starts the packaged backend
-#   4. attaches everything, including the auto-updater feed files, to a
-#      DRAFT prerelease. Smoke-test the installer, then click Publish.
+#   2. builds the Windows installer (signed when signing is configured) and runs
+#      the Playwright E2E suite (catalase-test repo) against it before staging
+#   3. builds the Linux AppImage + deb + rpm and starts the packaged backend
+#   4. publishes installers, blockmaps and update feeds to the private R2
+#      bucket behind the gate (the Catalase-Website repo, services/gate), installers first and feeds
+#      last. Registered users download and update through the gate; nothing
+#      is public. An alpha publishes straight away (environment gate-alpha);
+#      beta, rc and stable wait for a reviewer (environment gate-release).
+#   5. drafts a GitHub release with notes and SHA256SUMS.txt only. Installers
+#      are deliberately NOT attached: a public release asset would bypass the
+#      gate. See release/GATED-DISTRIBUTION.md and docs/RELEASING.md.
 #
-# electron-updater only sees PUBLISHED, non-draft releases, so nothing
-# updates itself until you publish. The updater feed also needs the repo
-# (or its releases) to be public: unauthenticated update checks cannot read
-# a private repo. See docs/RELEASING.md.
+# Needs the repository variable CATALASE_GATE_URL (the gate's origin), the
+# variables R2_ACCOUNT_ID and R2_BUCKET, and the secrets R2_ACCESS_KEY_ID and
+# R2_SECRET_ACCESS_KEY. The gate itself lives in the website repo; its
+# services/gate/README.md lists the one-time setup.
 #
 # SIGNING (Windows) is off until you set the repository variable
 # CATALASE_SIGNING to "azure" or "cert" -- see docs/RELEASING.md for the
@@ -51,6 +58,17 @@ jobs:
       - name: Tag, package.json and backend versions agree
         working-directory: apps/desktop
         run: node scripts/check-version-sync.js
+      # Official builds carry the gate's URL as their update feed. Without it
+      # the build has no feed, and the publish step has nothing to publish.
+      - name: The gate is configured
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GATE_URL: ${{ vars.CATALASE_GATE_URL }}
+        run: |
+          case "$GATE_URL" in
+            https://*) ;;
+            *) echo "::error::Set the repository variable CATALASE_GATE_URL to the gate origin (https://...). See the website repo's services/gate/README.md."; exit 1 ;;
+          esac
       - name: Color tokens clear their WCAG floor
         working-directory: apps/desktop
         run: node scripts/check-contrast.js
@@ -73,7 +91,7 @@ jobs:
     name: Windows installer
     needs: [check, ci]
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 180  # build ~20 min + the E2E suite (up to 90 min)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -112,6 +130,7 @@ jobs:
       - name: Build installer
         working-directory: apps/desktop
         env:
+          CATALASE_UPDATE_URL: ${{ vars.CATALASE_GATE_URL && format('{0}/v1/updates', vars.CATALASE_GATE_URL) || '' }}
           CATALASE_AZURE_ENDPOINT: ${{ vars.CATALASE_AZURE_ENDPOINT }}
           CATALASE_AZURE_ACCOUNT: ${{ vars.CATALASE_AZURE_ACCOUNT }}
           CATALASE_AZURE_PROFILE: ${{ vars.CATALASE_AZURE_PROFILE }}
@@ -158,17 +177,94 @@ jobs:
           test -f "$FEED" || { echo "::error::$FEED (the updater feed) was not produced."; exit 1; }
           grep -q "Catalase-Setup-" "$FEED" || { echo "::error::$FEED does not reference the installer."; exit 1; }
 
-      - uses: actions/upload-artifact@v4
+      # ---- Black-box E2E against the installer built above -----------------------------
+      # Runs the Playwright suite from the separate catalase-test repo against this very
+      # installer, on this runner, so the installer is never uploaded anywhere. A failure
+      # here stops the job before anything is staged to the bucket. Needs the secret
+      # E2E_REPO_TOKEN (a token that can read the test repo); the repo defaults to
+      # betagalmalabs-cyber/catalase-test and can be changed with the variable CATALASE_E2E_REPO.
+      # Without the token the step says so loudly and the release carries on UNTESTED --
+      # set the variable CATALASE_E2E_REQUIRED to "true" to make that an error instead.
+      - name: E2E configured?
+        id: e2e
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.E2E_REPO_TOKEN }}
+          REQUIRED: ${{ vars.CATALASE_E2E_REQUIRED }}
+        run: |
+          if [ -n "$TOKEN" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          elif [ "$REQUIRED" = "true" ]; then
+            echo "::error::E2E_REPO_TOKEN is not set and CATALASE_E2E_REQUIRED is true, so this release cannot be tested."; exit 1
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=E2E NOT run::Set the secret E2E_REPO_TOKEN so the Playwright suite tests this installer before it is staged. This release is untested at the UI level."
+          fi
+
+      - name: Check out the E2E suite
+        if: steps.e2e.outputs.run == 'true'
+        uses: actions/checkout@v4
         with:
-          name: windows-installer
-          path: |
-            apps/desktop/dist/*.exe
-            apps/desktop/dist/*.exe.blockmap
-            apps/desktop/dist/*.yml
-            !apps/desktop/dist/builder-debug.yml
+          repository: ${{ vars.CATALASE_E2E_REPO || 'betagalmalabs-cyber/catalase-test' }}
+          token: ${{ secrets.E2E_REPO_TOKEN }}
+          path: e2e
+
+      - name: Install the built installer
+        if: steps.e2e.outputs.run == 'true'
+        shell: pwsh
+        run: |
+          $version = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
+          $setup = Get-ChildItem apps/desktop/dist -Filter "Catalase-Setup-$version.exe" | Select-Object -First 1
+          if (-not $setup) { throw "Catalase-Setup-$version.exe not found in apps/desktop/dist" }
+          "CATALASE_EXPECTED_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          .\e2e\scripts\Install-Catalase.ps1 -InstallerPath $setup.FullName -ExpectedVersion $version
+
+      - name: Install E2E dependencies
+        if: steps.e2e.outputs.run == 'true'
+        working-directory: e2e/build
+        run: npm ci
+
+      # test:ci = everything except @live-ai (needs Ollama and a model) and @known-bug (guards
+      # that are red on purpose). ~45 min on a developer machine; workers are pinned to 1.
+      - name: Run the E2E suite
+        if: steps.e2e.outputs.run == 'true'
+        working-directory: e2e/build
+        timeout-minutes: 90
+        run: npm run test:ci
+
+      - name: Upload the Playwright report
+        if: always() && steps.e2e.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report-${{ github.run_id }}
+          path: e2e/build/playwright-report/
+          retention-days: 14
+
+      - name: Uninstall Catalase
+        if: always() && steps.e2e.outputs.run == 'true'
+        shell: pwsh
+        run: .\e2e\scripts\Uninstall-Catalase.ps1
+
+      # Installers never become Actions artifacts: on a public repo any signed-in
+      # GitHub user can download those. They go to a private staging prefix, and
+      # the gate job promotes them after any required approval.
+      - name: Stage to the private bucket
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        working-directory: apps/desktop/dist
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+        run: |
+          aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" s3 cp . \
+            "s3://${R2_BUCKET}/staging/${GITHUB_RUN_ID}/windows/" --recursive \
+            --exclude "*" --include "*.exe" --include "*.exe.blockmap" --include "*.yml" --exclude "builder-debug.yml"
 
   linux:
-    name: Linux installers (AppImage + deb)
+    name: Linux installers (AppImage + deb + rpm)
     needs: [check, ci]
     # ubuntu-22.04 (glibc 2.35), not ubuntu-latest: a PyInstaller binary only
     # starts on a target whose glibc is >= the build machine's.
@@ -199,8 +295,13 @@ jobs:
           mkdir -p dist-linux
           cp dist/ai-backend dist-linux/ai-backend
 
+      - name: Install rpm tooling (the .rpm target needs rpmbuild)
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
       - name: Build installers
         working-directory: apps/desktop
+        env:
+          CATALASE_UPDATE_URL: ${{ vars.CATALASE_GATE_URL && format('{0}/v1/updates', vars.CATALASE_GATE_URL) || '' }}
         run: |
           npm ci
           npm run build-info
@@ -236,37 +337,96 @@ jobs:
           cat /tmp/backend.log
           exit 1
 
+      # Installers never become Actions artifacts: on a public repo any signed-in
+      # GitHub user can download those. They go to a private staging prefix, and
+      # the gate job promotes them after any required approval.
+      - name: Stage to the private bucket
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        working-directory: apps/desktop/dist
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+        run: |
+          aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" s3 cp . \
+            "s3://${R2_BUCKET}/staging/${GITHUB_RUN_ID}/linux/" --recursive \
+            --exclude "*" --include "*.AppImage" --include "*.deb" --include "*.rpm" --include "*.yml" --exclude "builder-debug.yml"
+
+  # Installers and feeds go to the private bucket. The environment decides
+  # who must approve: gate-alpha has no reviewers, gate-release requires them
+  # (configure both under Settings > Environments).
+  gate:
+    name: Publish to the gate (R2)
+    needs: [check, ci, windows, linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: startsWith(github.ref, 'refs/tags/')
+    environment: ${{ contains(github.ref_name, '-alpha.') && 'gate-alpha' || 'gate-release' }}
+    env:
+      R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+      R2_BUCKET: ${{ vars.R2_BUCKET }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the staged build
+        env:
+          AWS_DEFAULT_REGION: auto
+        run: |
+          EP="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          mkdir artifacts
+          for os in windows linux; do
+            aws --endpoint-url "$EP" s3 cp "s3://${R2_BUCKET}/staging/${GITHUB_RUN_ID}/$os/" artifacts/ --recursive
+          done
+          ls -l artifacts
+      - name: Publish (installers first, feeds last)
+        run: bash release/publish-r2.sh --dir artifacts --label "${{ needs.check.outputs.label }}"
+      # The public GitHub release gets checksums only, as the one artifact that is safe to share.
+      - name: Checksums for the GitHub release
+        working-directory: artifacts
+        run: |
+          sha256sum *.exe *.AppImage *.deb *.rpm > SHA256SUMS.txt
+          cat SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-installers
-          path: |
-            apps/desktop/dist/*.AppImage
-            apps/desktop/dist/*.deb
-            apps/desktop/dist/*.yml
-            !apps/desktop/dist/builder-debug.yml
+          name: checksums
+          path: artifacts/SHA256SUMS.txt
+          retention-days: 7
+      - name: Check the gate refuses anonymous access
+        run: |
+          G="${{ vars.CATALASE_GATE_URL }}"
+          fail=0
+          check() { code=$(curl -s -o /dev/null -w '%{http_code}' "$2"); if [ "$code" != "$1" ]; then echo "::error::$2 answered $code, expected $1"; fail=1; else echo "ok $code $2"; fi; }
+          check 401 "$G/v1/updates/alpha.yml"
+          check 401 "$G/v1/downloads/anything.exe"
+          check 404 "$G/files/anything.exe"
+          check 404 "$G/feeds/alpha.yml"
+          check 200 "$G/version.json"
+          exit $fail
+      - name: Remove the staged copy
+        if: always()
+        env:
+          AWS_DEFAULT_REGION: auto
+        run: aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" s3 rm "s3://${R2_BUCKET}/staging/${GITHUB_RUN_ID}/" --recursive
 
   release:
-    name: Draft GitHub Release
-    needs: [check, ci, windows, linux]
+    name: Draft GitHub Release (notes only)
+    needs: [check, ci, windows, linux, gate]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     if: startsWith(github.ref, 'refs/tags/')
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: checksums
           path: artifacts
-          merge-multiple: true
-
-      - name: Checksums
-        working-directory: artifacts
-        run: |
-          ls -l
-          sha256sum *.exe *.AppImage *.deb > SHA256SUMS.txt
-          cat SHA256SUMS.txt
 
       - uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/*
+          files: artifacts/SHA256SUMS.txt
           name: Catalase ${{ needs.check.outputs.label }}
           draft: true
           # A version with a suffix (-alpha.N) is a prerelease; a plain
@@ -277,14 +437,19 @@ jobs:
 
             Alpha software. Expect rough edges.
 
+            **Download:** official installers are for registered users (free).
+            Register and download at the gate's download page, linked from
+            catalase.dev. They are not attached to this release. Check a
+            download against `SHA256SUMS.txt` here.
+
             **Windows:** run `Catalase-Setup-*.exe`. If the build is unsigned,
             SmartScreen shows "Windows protected your PC": choose
-            **More info**, then **Run anyway**. Verify the download against
-            `SHA256SUMS.txt` first if you like.
+            **More info**, then **Run anyway**.
 
-            **Linux:** use the `.AppImage` (updates itself) or the `.deb`
-            (update by downloading the next release).
+            **Linux:** use the `.AppImage` (updates itself), the `.deb`
+            (Debian, Ubuntu) or the `.rpm` (Fedora, RHEL, openSUSE). The
+            packages update by downloading the next release.
 
-            Catalase checks for updates shortly after it starts and offers
-            **Restart to update** when one is downloaded. Details:
-            docs/INSTALLING.md. macOS is not included.
+            The installed app updates itself once you activate updates:
+            Settings, About, Activate updates. Details: docs/INSTALLING.md.
+            macOS is not included. Building from source needs no registration.

@@ -623,6 +623,9 @@
     .model-picker-unlock-hint { padding: 4px 10px 8px 18px; font-size: 11px; color: var(--text-dim); }
     .model-picker-unlock-hint a, .model-picker-unlock-link { color: var(--accent-soft); cursor: pointer; text-decoration: underline; background: none; border: none; font: inherit; padding: 0; }
     .model-picker-empty { padding: 8px 10px; font-size: 11px; color: var(--text-dim); }
+    /* Icon legend at the bottom of the model picker (user-reported 2026-11-27:
+       the lock/credits row icons had no visible meaning anywhere). */
+    .model-picker-legend { padding: 4px 10px 6px 18px; font-size: 11px; color: var(--text-dim); border-top: 1px solid var(--border); margin-top: 4px; }
 
     /* Small caps section title shown at the top of a panel that otherwise
        had no visible name (Explorer, Chat, Terminal) -- every other panel
@@ -808,6 +811,15 @@
     .marketplace-delete-btn:hover { background: color-mix(in srgb, var(--danger) 20%, transparent); }
     .marketplace-delete-btn:disabled { background: var(--disabled-bg); color: var(--disabled-text); cursor: not-allowed; }
     .marketplace-install-status { grid-column: 1 / -1; }
+    /* Remediation block for an install that failed because the local runtime
+       is missing or stopped. The status span above is one line sized for
+       "pulling -- 43%", so the backend's full explanation (plus its download
+       URL) has to wrap in its own row or it is truncated and unreadable. */
+    .marketplace-remediation { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; padding: 8px; background: var(--bg-input); border: 1px solid var(--danger); border-radius: var(--radius-sm); }
+    .marketplace-remediation-text { flex: 1 1 240px; min-width: 0; color: var(--danger-text); font-size: 11px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+    .marketplace-remediation-action { background: var(--accent); border: none; color: var(--accent-text, #fff); padding: 4px 10px; border-radius: var(--radius-sm); cursor: pointer; font-size: 11px; white-space: nowrap; text-decoration: none; display: inline-block; }
+    .marketplace-remediation-action:hover { background: var(--accent-soft-hover, var(--accent)); }
+    .marketplace-remediation-action:disabled { background: var(--disabled-bg); color: var(--disabled-text); cursor: not-allowed; }
     /* Dynamic catalog (model_discovery.py): source provenance badge and the
        HuggingFace-entries' external-link fallback (they have no
        ollama_tag, so there's no in-app install path for them yet -- an
@@ -1065,6 +1077,29 @@
     .onboarding-state-ok { background: color-mix(in srgb, var(--success) 25%, transparent); color: var(--success-text); }
     .onboarding-state-warn { background: color-mix(in srgb, var(--warning) 20%, transparent); color: var(--warning); }
     .onboarding-step-detail { color: var(--text-dim); font-size: 11px; line-height: 1.5; margin: 6px 0 0 28px; }
+    .ollama-banner { position: fixed; top: 38px; left: 50%; transform: translateX(-50%); z-index: 80; display: flex; align-items: center; gap: 10px; max-width: min(860px, 92vw); background: var(--bg-elevated, var(--bg)); border: 1px solid var(--border-strong); border-left: 3px solid var(--warn, #d9a441); border-radius: var(--radius-sm); padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.35); }
+    .ollama-banner[hidden] { display: none; }
+    .ollama-banner-text { display: flex; flex-direction: column; gap: 2px; color: var(--text); line-height: 1.4; }
+    .ollama-banner-detail { color: var(--text-dim); }
+    .ollama-banner-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    .ollama-banner-actions button { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); border-radius: var(--radius-sm); padding: 4px 10px; cursor: pointer; font-size: 11px; }
+    .ollama-banner-actions button:hover { background: var(--bg-hover-strong); }
+    .ollama-banner-dismiss { background: none; border: 0; color: var(--text-dim); cursor: pointer; font-size: 16px; line-height: 1; }
+    .ollama-setup-progress { color: var(--text-dim); font-size: 11px; }
+    .ollama-setup-progress[hidden], .ollama-banner-progress[hidden] { display: none; }
+    .ollama-setup-error { color: var(--danger, #e5534b); }
+    .ollama-setup-warn { color: var(--warn, #d9a441); }
+    .ollama-setup-ok { color: var(--ok, #3fb950); }
+    .model-picker-search { width: calc(100% - 16px); margin: 6px 8px; box-sizing: border-box; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 4px 8px; font-size: 12px; }
+    .model-picker-custom { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-top: 1px solid var(--border); }
+    .model-picker-custom-row { display: flex; gap: 6px; }
+    .model-picker-custom select { max-width: 110px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 4px; font-size: 11px; }
+    .model-picker-custom input { flex: 1; min-width: 0; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 4px 8px; font-size: 12px; }
+    .model-picker-custom button { background: var(--bg-input); border: 1px solid var(--border-strong); color: var(--text); border-radius: var(--radius-sm); padding: 4px 10px; cursor: pointer; font-size: 11px; }
+    .model-picker-row-remove { margin-left: auto; padding: 0 6px; color: var(--text-dim); cursor: pointer; }
+    .model-picker-row-remove:hover { color: var(--danger, #e5534b); }
+    .model-picker-custom-hint { color: var(--text-dim); font-size: 11px; }
+    .model-picker-custom-error { color: var(--danger, #e5534b); font-size: 11px; }
     .onboarding-step-detail kbd { background: var(--bg); border: 1px solid var(--border-strong); border-radius: 3px; padding: 1px 5px; font-size: 10px; }
     .onboarding-step-actions { display: flex; gap: 6px; margin: 8px 0 0 28px; }
     .onboarding-step-actions input[type="email"] { flex: 1; max-width: 240px; background: var(--bg-input); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 4px 8px; font-size: 12px; }
@@ -1217,6 +1252,7 @@
   <div id="marketplace-overlay"></div>
   <div id="session-history-overlay"></div>
   <div id="agent-office-overlay"></div>
+  <div id="ollama-banner-host"></div>
   <div id="startup-gate-host"></div>
   <div id="onboarding-overlay-host"></div>
   <!-- Must stay first: installs the backend auth-token fetch wrapper before

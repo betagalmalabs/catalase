@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from collections.abc import AsyncIterator
 
 import httpx
@@ -15,6 +16,38 @@ import httpx
 from airllm_scheduler import get_scheduler
 
 OLLAMA_BASE_URL = "http://localhost:11434"
+
+# A pull that reports no progress for this long is treated as failed. Without
+# it the stream used `timeout=None` and a stalled/overloaded daemon left the
+# UI on "downloading" forever. Generous, because Ollama emits "pulling
+# manifest"/"verifying sha256" phases with no byte counts for a while, and a
+# slow link still ticks `completed` far more often than this.
+PULL_STALL_SECONDS = float(os.environ.get("CATALASE_PULL_STALL_SECONDS", "120"))
+
+
+async def probe_ollama(base_url: str = OLLAMA_BASE_URL) -> tuple[bool, list[dict]]:
+    """(reachable, models). Unlike OllamaClient.list_models(), which folds
+    "not running" and "no models" into the same empty list, this keeps them
+    apart so first-run UI can tell the two situations apart."""
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(f"{base_url}/api/tags")
+            resp.raise_for_status()
+            return True, resp.json().get("models", [])
+    except (httpx.HTTPError, ValueError):
+        return False, []
+
+
+def _unreachable_message() -> str:
+    """Different advice for "not installed" vs "installed but stopped"."""
+    from ollama_setup import OLLAMA_DOWNLOAD_URL, find_ollama_binary
+
+    if find_ollama_binary():
+        return "Ollama is installed but not running. Start Ollama (or run `ollama serve`), then try again."
+    return (
+        "Ollama is not installed. Install it from "
+        f"{OLLAMA_DOWNLOAD_URL} and add a model, or choose a cloud model with an API key."
+    )
 
 
 class OllamaClient:
@@ -76,10 +109,15 @@ class OllamaClient:
                             continue
                         chunk = json.loads(line)
                         if "error" in chunk:
-                            yield (
-                                f"[catalase] Ollama error: {chunk['error']} — "
-                                f"run `ollama pull {model}` to install it."
+                            from ollama_setup import friendly_error
+
+                            err_code, err_text = friendly_error(str(chunk["error"]), model)
+                            hint = (
+                                f" Run `ollama pull {model}` or install it from the Marketplace."
+                                if err_code == "model_not_found"
+                                else ""
                             )
+                            yield f"[catalase] {err_text}{hint}"
                             return
                         token = chunk.get("response", "")
                         if token:
@@ -87,14 +125,12 @@ class OllamaClient:
                         if chunk.get("done"):
                             break
             except httpx.ConnectError:
-                yield (
-                    "[catalase] Ollama is not reachable at localhost:11434 — "
-                    "install Ollama and pull a model to get real completions."
-                )
+                yield f"[catalase] {_unreachable_message()}"
             except httpx.TimeoutException:
                 yield (
-                    "[catalase] Ollama did not respond within 5 minutes — "
-                    "the model may be overloaded or too large for this machine."
+                    f"[catalase] {model} did not respond within 5 minutes — the model may be "
+                    "overloaded or too large for this machine's memory. Try a smaller model "
+                    "or close other applications."
                 )
 
         async for token in scheduler.run(_do_stream_chat):
@@ -137,21 +173,61 @@ class OllamaClient:
         continuing to pull in the background — a real bug if it happened,
         since it would burn bandwidth and disk for a download the user
         explicitly stopped watching."""
+        from ollama_setup import friendly_error
+
         payload = {"model": model, "stream": True}
         try:
             async with httpx.AsyncClient(timeout=None) as client, client.stream(
                 "POST", f"{self.base_url}/api/pull", json=payload
             ) as resp:
-                async for line in resp.aiter_lines():
+                if resp.status_code >= 400:
+                    body = (await resp.aread()).decode("utf-8", "replace")
+                    code, message = friendly_error(body, model)
+                    yield {"status": "error", "code": code, "error": message}
+                    return
+                lines = resp.aiter_lines().__aiter__()
+                while True:
+                    try:
+                        line = await asyncio.wait_for(lines.__anext__(), timeout=PULL_STALL_SECONDS)
+                    except StopAsyncIteration:
+                        break
+                    except asyncio.TimeoutError:
+                        # Leaving the `async with` closes the connection, which
+                        # is also how Ollama learns to abort the pull.
+                        yield {
+                            "status": "error",
+                            "code": "stalled",
+                            "error": (
+                                f"No download progress for {int(PULL_STALL_SECONDS)}s, so the install of "
+                                f"{model} was stopped. Check your connection and free disk space, "
+                                "or pick a smaller model, then try again."
+                            ),
+                        }
+                        return
                     if not line:
                         continue
-                    yield json.loads(line)
-        except (httpx.ConnectError, httpx.TimeoutException):
-            yield {"status": "error", "error": "Ollama is not reachable at localhost:11434."}
+                    event = json.loads(line)
+                    if "error" in event and "code" not in event:
+                        code, message = friendly_error(str(event["error"]), model)
+                        event = {**event, "status": "error", "code": code, "error": message}
+                    yield event
+        except httpx.ConnectError:
+            yield {"status": "error", "code": "ollama_not_running", "error": _unreachable_message()}
+        except httpx.TimeoutException:
+            yield {
+                "status": "error",
+                "code": "timeout",
+                "error": "Ollama did not respond. It may be overloaded; try again in a moment.",
+            }
+        except (httpx.ReadError, httpx.RemoteProtocolError) as exc:
+            yield {
+                "status": "error",
+                "code": "connection_lost",
+                "error": f"The connection to Ollama dropped mid-download ({type(exc).__name__}). "
+                "Ollama may have crashed or run out of memory; restart it and retry.",
+            }
         except asyncio.CancelledError:
-            # Let the `async with` blocks above have already closed the
-            # stream/client (they run their __aexit__ during unwind before
-            # this executes), then propagate — swallowing this would leave
-            # the StreamingResponse task in a zombie state instead of
-            # actually finishing.
+            # The `async with` blocks above have already closed the
+            # stream/client by now; propagate so the StreamingResponse task
+            # actually finishes instead of becoming a zombie.
             raise

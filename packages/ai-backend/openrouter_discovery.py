@@ -22,11 +22,14 @@ from pathlib import Path
 import httpx
 
 OPENROUTER_API_BASE = "https://openrouter.ai/api/v1/models"
-CACHE_PATH = Path.home() / ".catalase" / "openrouter_cache.json"
+# v2: v1 caches were truncated to the first 100 models (OpenRouter lists 300+),
+# so a v1 file must not be reused or users would keep seeing the short list
+# for up to 24h after upgrading.
+CACHE_PATH = Path.home() / ".catalase" / "openrouter_cache_v2.json"
 CACHE_MAX_AGE_SECONDS = 24 * 60 * 60  # 24h, matches model_discovery.py's convention
 
 
-async def _fetch_openrouter_models(*, limit: int = 100) -> list[dict] | None:
+async def _fetch_openrouter_models(*, limit: int | None = None) -> list[dict] | None:
     """Queries OpenRouter's real, public /models endpoint. Returns None when
     the fetch FAILED (any network or HTTP error, or an unreadable body) so the
     caller can tell a failure from a genuinely empty catalog -- the two used
@@ -44,7 +47,7 @@ async def _fetch_openrouter_models(*, limit: int = 100) -> list[dict] | None:
 
     entries = data.get("data") or []
     models: list[dict] = []
-    for entry in entries[:limit]:
+    for entry in entries if limit is None else entries[:limit]:
         model_id = entry.get("id")
         if not model_id:
             continue
@@ -58,10 +61,13 @@ async def _fetch_openrouter_models(*, limit: int = 100) -> list[dict] | None:
                 "pricing_completion": pricing.get("completion"),
             }
         )
+    # Alphabetical by display name: the API's own order is by recency, which
+    # makes a 300-row picker unscannable and changes between fetches.
+    models.sort(key=lambda m: str(m["name"]).lower())
     return models
 
 
-async def fetch_openrouter_models(*, limit: int = 100) -> list[dict]:
+async def fetch_openrouter_models(*, limit: int | None = None) -> list[dict]:
     """Degrades to an empty list on any failure -- an unreachable OpenRouter
     must never break model selection, it should just mean no extra entries
     beyond the always-present openrouter/auto fallback the renderer keeps

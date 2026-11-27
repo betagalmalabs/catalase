@@ -106,17 +106,17 @@ function moveAside(file, err) {
 // never coming back (moved from GNOME to KDE, or to a desktop with none) the
 // block above would otherwise last forever. The file is moved aside, not
 // deleted, so the keys can still be recovered where that keyring exists.
-function readAllEncrypted({ forWrite = false, replaceUnreadable = false } = {}) {
+async function readAllEncrypted({ forWrite = false, replaceUnreadable = false } = {}) {
   const file = storePath();
   if (!fs.existsSync(file)) return {};
-  if (!safeStorage.isEncryptionAvailable()) {
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) {
     throw new Error('OS keychain encryption is not available on this system.');
   }
   const buf = fs.readFileSync(file);
   if (buf.length === 0) return {};
   let text;
   try {
-    text = safeStorage.decryptString(buf);
+    ({ result: text } = await safeStorage.decryptStringAsync(buf));
   } catch (err) {
     const keyringMessage = keyringUnavailableMessage();
     if (!keyringMessage) return moveAside(file, err);
@@ -171,11 +171,11 @@ function newAccountId() {
   return 'k' + crypto.randomBytes(4).toString('hex');
 }
 
-function writeAllEncrypted(keys) {
-  if (!safeStorage.isEncryptionAvailable()) {
+async function writeAllEncrypted(keys) {
+  if (!(await safeStorage.isAsyncEncryptionAvailable())) {
     throw new Error('OS keychain encryption is not available on this system.');
   }
-  const encrypted = safeStorage.encryptString(JSON.stringify(keys));
+  const encrypted = await safeStorage.encryptStringAsync(JSON.stringify(keys));
   // Write-then-rename so a crash mid-write leaves the previous file intact
   // instead of a truncated one that no longer decrypts.
   const file = storePath();
@@ -200,8 +200,8 @@ function maskKey(key) {
 
 // ---- Multi-account API (preferred, v0.0.5-alpha+) ----
 
-function listKeyAccounts() {
-  const keys = readAllEncrypted();
+async function _listKeyAccounts() {
+  const keys = await readAllEncrypted();
   const result = {};
   for (const provider of PROVIDERS) {
     const entries = keys[provider] || [];
@@ -213,18 +213,18 @@ function listKeyAccounts() {
 // Create (no id) or update (id matches an existing entry). name must be
 // non-empty and unique per provider; an empty value deletes the entry
 // instead (simpler for the UI's "clear and save" path).
-function setKeyAccount(provider, { id, name, key } = {}, { replaceUnreadable = false } = {}) {
+async function _setKeyAccount(provider, { id, name, key } = {}, { replaceUnreadable = false } = {}) {
   if (!PROVIDERS.includes(provider)) throw new Error(`Unknown provider: ${provider}`);
   if (!name || typeof name !== 'string') throw new Error('name is required');
   const trimmedName = name.trim();
   if (!trimmedName) throw new Error('name cannot be blank');
-  const keys = readAllEncrypted({ forWrite: true, replaceUnreadable });
+  const keys = await readAllEncrypted({ forWrite: true, replaceUnreadable });
   const list = Array.isArray(keys[provider]) ? [...keys[provider]] : [];
   const existingIdx = id ? list.findIndex((e) => e.id === id) : -1;
   if (!key) {
     if (existingIdx >= 0) list.splice(existingIdx, 1);
     if (list.length) keys[provider] = list; else delete keys[provider];
-    writeAllEncrypted(keys);
+    await writeAllEncrypted(keys);
     return { id: id || null, deleted: true };
   }
   const dupNameIdx = list.findIndex((e, i) => i !== existingIdx && e.name.toLowerCase() === trimmedName.toLowerCase());
@@ -232,26 +232,26 @@ function setKeyAccount(provider, { id, name, key } = {}, { replaceUnreadable = f
   const entry = { id: id || newAccountId(), name: trimmedName, key };
   if (existingIdx >= 0) list[existingIdx] = entry; else list.push(entry);
   keys[provider] = list;
-  writeAllEncrypted(keys);
+  await writeAllEncrypted(keys);
   return { id: entry.id, name: entry.name, masked: maskKey(key), configured: true };
 }
 
-function deleteKeyAccount(provider, id) {
+async function _deleteKeyAccount(provider, id) {
   if (!PROVIDERS.includes(provider)) throw new Error(`Unknown provider: ${provider}`);
   if (!id) throw new Error('id is required');
-  const keys = readAllEncrypted({ forWrite: true });
+  const keys = await readAllEncrypted({ forWrite: true });
   const list = Array.isArray(keys[provider]) ? keys[provider].filter((e) => e.id !== id) : [];
   if (list.length) keys[provider] = list; else delete keys[provider];
-  writeAllEncrypted(keys);
+  await writeAllEncrypted(keys);
   return { ok: true };
 }
 
-function renameKeyAccount(provider, id, name) {
+async function _renameKeyAccount(provider, id, name) {
   if (!PROVIDERS.includes(provider)) throw new Error(`Unknown provider: ${provider}`);
   if (!id) throw new Error('id is required');
   const trimmed = (name || '').trim();
   if (!trimmed) throw new Error('name cannot be blank');
-  const keys = readAllEncrypted({ forWrite: true });
+  const keys = await readAllEncrypted({ forWrite: true });
   const list = Array.isArray(keys[provider]) ? [...keys[provider]] : [];
   const idx = list.findIndex((e) => e.id === id);
   if (idx < 0) throw new Error(`No account ${id} for ${provider}.`);
@@ -259,13 +259,13 @@ function renameKeyAccount(provider, id, name) {
   if (dup >= 0) throw new Error(`An account named "${trimmed}" already exists for ${provider}.`);
   list[idx] = { ...list[idx], name: trimmed };
   keys[provider] = list;
-  writeAllEncrypted(keys);
+  await writeAllEncrypted(keys);
   return { id, name: trimmed };
 }
 
 // For outbound requests. accountId omitted = first account (legacy fallback).
-function getKeyAccount(provider, accountId) {
-  const keys = readAllEncrypted();
+async function _getKeyAccount(provider, accountId) {
+  const keys = await readAllEncrypted();
   const list = keys[provider] || [];
   if (!list.length) return null;
   if (!accountId) return list[0].key || null;
@@ -273,8 +273,8 @@ function getKeyAccount(provider, accountId) {
   return entry ? entry.key : null;
 }
 
-function getFirstKeyAccount(provider) {
-  const keys = readAllEncrypted();
+async function _getFirstKeyAccount(provider) {
+  const keys = await readAllEncrypted();
   const list = keys[provider] || [];
   return list[0] || null;
 }
@@ -282,8 +282,8 @@ function getFirstKeyAccount(provider) {
 // ---- Legacy single-key shims (kept so pre-0.0.5 callers keep working) ----
 // Each delegates to the first configured account for that provider.
 
-function listKeys() {
-  const keys = readAllEncrypted();
+async function _listKeys() {
+  const keys = await readAllEncrypted();
   const result = {};
   for (const provider of PROVIDERS) {
     const first = (keys[provider] || [])[0];
@@ -292,30 +292,55 @@ function listKeys() {
   return result;
 }
 
-function setKey(provider, value, opts = {}) {
+async function _setKey(provider, value, opts = {}) {
   if (!PROVIDERS.includes(provider)) throw new Error(`Unknown provider: ${provider}`);
-  const first = getFirstKeyAccount(provider);
+  const first = await _getFirstKeyAccount(provider);
   if (!value) {
-    if (first) deleteKeyAccount(provider, first.id);
+    if (first) await _deleteKeyAccount(provider, first.id);
     return { configured: false, masked: null };
   }
-  const result = setKeyAccount(provider, { id: first ? first.id : undefined, name: first ? first.name : 'Default', key: value }, opts);
+  const result = await _setKeyAccount(provider, { id: first ? first.id : undefined, name: first ? first.name : 'Default', key: value }, opts);
   return { configured: true, masked: result.masked };
 }
 
-function getKey(provider) {
-  return getKeyAccount(provider);
+async function _getKey(provider) {
+  return _getKeyAccount(provider);
 }
 
-function getAllKeysRaw() {
+async function _getAllKeysRaw() {
   // Legacy shape: {provider: "sk-..."} of the first account's key per provider.
-  const keys = readAllEncrypted();
+  const keys = await readAllEncrypted();
   const out = {};
   for (const [provider, list] of Object.entries(keys)) {
     if (list && list[0] && list[0].key) out[provider] = list[0].key;
   }
   return out;
 }
+
+
+// ---- Public API ----
+// Every function returns a promise: safeStorage's synchronous methods are
+// deprecated in Electron, so keys are read and written with its async ones.
+// Each call is a read-modify-write on one file, which the old synchronous
+// code made atomic by accident. Async calls could interleave (two saves in
+// quick succession would each read the file, then the second write would drop
+// the first's change), so they run one at a time through this queue.
+let queue = Promise.resolve();
+function serialized(task) {
+  const run = queue.then(task, task);
+  queue = run.catch(() => {}); // a failed call must not block the next one
+  return run;
+}
+const listKeyAccounts = (...args) => serialized(() => _listKeyAccounts(...args));
+const setKeyAccount = (...args) => serialized(() => _setKeyAccount(...args));
+const deleteKeyAccount = (...args) => serialized(() => _deleteKeyAccount(...args));
+const renameKeyAccount = (...args) => serialized(() => _renameKeyAccount(...args));
+const getKeyAccount = (...args) => serialized(() => _getKeyAccount(...args));
+const getFirstKeyAccount = (...args) => serialized(() => _getFirstKeyAccount(...args));
+const listKeys = (...args) => serialized(() => _listKeys(...args));
+const setKey = (...args) => serialized(() => _setKey(...args));
+const getKey = (...args) => serialized(() => _getKey(...args));
+const getAllKeysRaw = (...args) => serialized(() => _getAllKeysRaw(...args));
 
 module.exports = {
   PROVIDERS, KEYRING_UNAVAILABLE,

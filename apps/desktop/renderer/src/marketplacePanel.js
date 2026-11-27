@@ -15,6 +15,71 @@ import { OLLAMA_MODELS_CHANGED_EVENT } from './modelSelector.js';
 // exactly the "stuck at 43s / 4m58s with no cancel option" a user hit.
 const activeInstalls = new Map(); // modelId -> { controller, activity }
 
+// Install failures caused by a missing or stopped local runtime are the one
+// class of error the user can always fix, and the backend already says how
+// (and ships a download URL). The status span is a single line sized for
+// "pulling — 43%", so a long remediation sentence rendered into it is
+// truncated and its URL is inert text. Render the fix as its own wrapping
+// block with a real control instead.
+function renderRuntimeRemediation(statusEl, err) {
+  const row = statusEl.parentElement;
+  if (!row) return;
+  row.querySelector('.marketplace-remediation')?.remove();
+  const code = err.catalaseCode;
+  if (!code) return;
+
+  const box = document.createElement('div');
+  box.className = 'marketplace-remediation';
+  const text = document.createElement('span');
+  text.className = 'marketplace-remediation-text';
+  text.textContent = err.message;
+  box.appendChild(text);
+
+  if (code === 'ollama_not_installed' && err.catalaseDownloadUrl) {
+    const link = document.createElement('a');
+    link.className = 'marketplace-remediation-action';
+    link.href = err.catalaseDownloadUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = 'Download Ollama';
+    box.appendChild(link);
+  } else if (code === 'ollama_not_running') {
+    // /ollama/start already exists and was unreachable from this panel.
+    const startBtn = document.createElement('button');
+    startBtn.type = 'button';
+    startBtn.className = 'marketplace-remediation-action';
+    startBtn.textContent = 'Start Ollama';
+    startBtn.addEventListener('click', async () => {
+      startBtn.disabled = true;
+      startBtn.textContent = 'Starting…';
+      try {
+        const res = await fetch('http://127.0.0.1:7432/ollama/start', { method: 'POST' });
+        const body = await res.json();
+        if (body.started) {
+          text.textContent = 'Ollama started. Click Install again.';
+          startBtn.remove();
+        } else {
+          text.textContent = body.error || 'Could not start Ollama.';
+          startBtn.disabled = false;
+          startBtn.textContent = 'Start Ollama';
+        }
+      } catch {
+        text.textContent = 'Could not reach the Catalase backend to start Ollama.';
+        startBtn.disabled = false;
+        startBtn.textContent = 'Start Ollama';
+      }
+    });
+    box.appendChild(startBtn);
+  } else if (code === 'llamacpp_not_set_up') {
+    // No action button here: the backend's message already names the exact
+    // Settings section to go to, and this panel has no handle on the
+    // Settings view to open it with.
+  } else {
+    return; // not a runtime problem the user can act on from here
+  }
+  row.appendChild(box);
+}
+
 export function createMarketplacePanel(container) {
   container.innerHTML = `
     <div class="marketplace-panel" id="marketplace-panel" hidden>
@@ -225,6 +290,10 @@ export function createMarketplacePanel(container) {
       // instead of a disabled dead button. A curated/Ollama-sourced entry
       // keeps the normal Install/Installed/Cancel flow, unchanged.
       const isInstallable = Boolean(model.ollama_tag);
+      // Total RAM below the model's minimum: it would download but never
+      // load, so Install is blocked outright (the backend enforces the same
+      // rule, so this is not just cosmetic).
+      const ramBlocked = model.fit === 'not_recommended' && !model.installed;
       const sourceBadge = model.source && model.source !== 'curated'
         ? `<span class="marketplace-source-badge marketplace-source-${model.source}" title="${model.verified ? 'From a reputable source' : 'Not yet verified as reputable'}">${model.source}${model.verified ? '' : ' (unverified)'}</span>`
         : '';
@@ -253,7 +322,7 @@ export function createMarketplacePanel(container) {
         <span class="marketplace-fit-badge marketplace-fit-${model.fit}" title="${model.fit_reason}">${fitLabel}</span>
         <span class="marketplace-model-size">${model.size_gb > 0 ? model.size_gb + 'GB' : ''}</span>
         ${isInstallable
-          ? `<button type="button" class="marketplace-install-btn" data-model-id="${model.id}" ${model.installed || isInstalling ? 'disabled' : ''}>${model.installed ? 'Installed' : 'Install'}</button>
+          ? `<button type="button" class="marketplace-install-btn" data-model-id="${model.id}" ${model.installed || isInstalling || ramBlocked ? 'disabled' : ''} ${ramBlocked ? `title="${String(model.fit_reason || '').replace(/"/g, '&quot;')}"` : ''}>${model.installed ? 'Installed' : ramBlocked ? 'Not enough RAM' : 'Install'}</button>
              <button type="button" class="marketplace-cancel-btn${isInstalling ? '' : ' marketplace-cancel-btn-inert'}" data-model-id="${model.id}">Cancel</button>`
           : `<a class="marketplace-external-link" href="https://huggingface.co/${model.id.replace(/^hf:/, '')}" target="_blank" rel="noopener noreferrer">View on HuggingFace</a>`}
         ${model.installed
@@ -427,6 +496,13 @@ export function createMarketplacePanel(container) {
           // model never actually usable).
           let lastProgress = null;
           let sawSuccess = false;
+          // The backend now ends a failed/refused/stalled install with an
+          // explicit error event (disk full, not enough RAM, no progress for
+          // 2 min, Ollama down). Remember it so the generic "did not finish"
+          // fallback below never replaces the real reason.
+          let reportedError = null;
+          let reportedCode = null;
+          let reportedDownloadUrl = null;
           while (true) {
             const { done, value } = await reader.read();
             // reader.cancel() (triggered by onAbort above) resolves the
@@ -444,6 +520,14 @@ export function createMarketplacePanel(container) {
               lastProgress = progress;
               if (progress.status === 'success') sawSuccess = true;
               if (progress.error) {
+                reportedError = progress.error;
+                // The backend already explains how to fix a missing/stopped
+                // runtime and ships a download URL with it; keep those
+                // structured fields so the catch block can render a real
+                // affordance instead of flattening the whole sentence into
+                // a one-line status span sized for "pulling — 43%".
+                reportedCode = progress.code || null;
+                reportedDownloadUrl = progress.download_url || null;
                 running.lastStatusText = `error: ${progress.error}`;
                 statusEl.textContent = running.lastStatusText;
                 activity.fail(progress.error);
@@ -453,9 +537,10 @@ export function createMarketplacePanel(container) {
                 statusEl.textContent = running.lastStatusText;
                 activity.update(progress.status, pct);
               } else {
-                running.lastStatusText = progress.status || '';
+                // A `warning` event (e.g. low free RAM) carries its text in `message`.
+                running.lastStatusText = progress.status === 'warning' ? `warning: ${progress.message || ''}` : (progress.status || '');
                 statusEl.textContent = running.lastStatusText;
-                activity.update(progress.status);
+                activity.update(running.lastStatusText);
               }
             }
           }
@@ -477,6 +562,12 @@ export function createMarketplacePanel(container) {
           // `ollama list`, and claiming "Installed" misleads the user
           // into picking an unusable row that silently falls back to the
           // default local model on next chat.
+          if (!sawSuccess && reportedError) {
+            const runtimeErr = new Error(reportedError);
+            runtimeErr.catalaseCode = reportedCode;
+            runtimeErr.catalaseDownloadUrl = reportedDownloadUrl;
+            throw runtimeErr;
+          }
           if (!sawSuccess) {
             const where = lastProgress
               ? `${lastProgress.status || 'unknown'}${lastProgress.total && lastProgress.completed ? ` — ${Math.round((lastProgress.completed / lastProgress.total) * 100)}%` : ''}`
@@ -497,6 +588,7 @@ export function createMarketplacePanel(container) {
           } else {
             statusEl.textContent = `error: ${err.message}`;
             activity.fail(err.message);
+            renderRuntimeRemediation(statusEl, err);
           }
           btn.disabled = false;
           if (cancelBtn) cancelBtn.classList.add('marketplace-cancel-btn-inert');

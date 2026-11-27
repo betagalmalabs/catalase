@@ -1,0 +1,18 @@
+{
+  "_comment": "Template config for handing clipper.py output to PeakCut (https://github.com/haziqahmedqasmi/PeakCut). Adjust paths to your local PeakCut clone.",
+  "source_video": "source.mp4",
+  "timestamps_file": "clip_timestamps.json",
+  "clip": {
+    "pre_roll_s": 1.5,
+    "post_roll_s": 2.5,
+    "aspect_ratio": "9:16",
+    "target_duration_s": 15,
+    "output_dir": "./clips"
+  },
+  "export": {
+    "format": "mp4",
+    "fps": 60,
+    "crf": 20
+  },
+  "upload_ready_for": ["youtube_shorts", "tiktok", "instagram_reels"]
+}

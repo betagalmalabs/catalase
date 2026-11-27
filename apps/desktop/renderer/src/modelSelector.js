@@ -11,8 +11,56 @@
 // newly pulled model shows up without a hardcoded-list update.
 
 import { runOnEveryBackendReady } from './startupGate.js';
+import {
+  CUSTOM_MODELS_STORAGE_KEY,
+  CUSTOM_MODEL_PROVIDERS,
+  addCustomModel,
+  customProvider,
+  filterModelsByQuery,
+  fullCustomModelId,
+  normalizeStoredCustomModels,
+  removeCustomModel,
+} from './ollamaSetupLogic.js';
 
 const BACKEND_URL = 'http://127.0.0.1:7432';
+
+// Where the selection is remembered between app launches. Without this the
+// selector re-defaulted on every restart, so a user who deliberately picked
+// a cheap model kept finding themselves back on whatever the fallback chain
+// resolved to.
+const SELECTED_MODEL_STORAGE_KEY = 'catalase.selectedModel';
+
+// Last-resort defaults when no local model is installed, cheapest first, so
+// an empty/unknown selection never lands on a flagship cloud model by
+// accident. Only used when the id is actually present in the catalog.
+const CHEAP_CLOUD_FALLBACKS = [
+  'gemini/gemini-2.0-flash',
+  'gemini/gemini-2.5-flash',
+  'openai/gpt-4o-mini',
+  'anthropic/claude-haiku-4-5-20251001',
+];
+
+// A local (Ollama/llama.cpp) model id, mirroring litellm_adapter.is_local_model:
+// a bare "name:tag" with no provider slash, or an explicit local prefix.
+function isLocalModelValue(value) {
+  return value.startsWith('ollama/') || value.startsWith('hf.co/') || (value.includes(':') && !value.includes('/'));
+}
+
+export function loadSelectedModel() {
+  try {
+    return localStorage.getItem(SELECTED_MODEL_STORAGE_KEY) || null;
+  } catch {
+    return null; // private window / blocked storage: fall back to the chain
+  }
+}
+
+export function saveSelectedModel(value) {
+  try {
+    if (value) localStorage.setItem(SELECTED_MODEL_STORAGE_KEY, value);
+  } catch {
+    /* storage unavailable — selection just won't persist */
+  }
+}
 
 function labelForOllamaTag(tag) {
   // Best-effort human label from a raw Ollama tag (e.g. "gemma3:4b" ->
@@ -138,6 +186,84 @@ async function fetchCodingPlanProvidersOrNull() {
 // than expanding into individual rows nobody can usefully scan.
 const CLI_MODEL_LIST_FLOOD_THRESHOLD = 20;
 
+// Live per-provider model list via settings.discoverModels (backend
+// POST /providers/models → the provider's own GET /models). The raw key
+// never enters the renderer: the Electron main process reads it from
+// safeStorage and posts it to the backend itself, so this sees model ids
+// only. TTL-cached because both selector factories rebuild their groups
+// every 30s — without the cache that would be a provider API call per
+// selector per poll. Failed/empty results cache for a shorter window so a
+// transient backend blip recovers quickly without hammering the provider.
+const DISCOVERY_TTL_MS = 10 * 60 * 1000;
+const DISCOVERY_FAILURE_TTL_MS = 2 * 60 * 1000;
+const discoveryCache = new Map(); // "<providerSlot>:<accountId>" -> { at, models }
+
+async function discoverProviderModelsLive(providerSlot, accountId) {
+  const cacheKey = `${providerSlot}:${accountId}`;
+  const hit = discoveryCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < (hit.models.length ? DISCOVERY_TTL_MS : DISCOVERY_FAILURE_TTL_MS)) {
+    return hit.models;
+  }
+  let models = [];
+  try {
+    const res = await window.catalase?.settings?.discoverModels?.(providerSlot, { accountId });
+    if (res?.ok && Array.isArray(res.models)) models = res.models;
+  } catch {
+    // fall through with []; a stale successful cache (below) still wins
+  }
+  if (!models.length && hit && hit.models.length) {
+    return hit.models; // a failed refresh keeps the last known good list — same posture as the Ollama group
+  }
+  discoveryCache.set(cacheKey, { at: Date.now(), models });
+  return models;
+}
+
+// BYOK providers whose Cloud (API Key) rows come from live discovery rather
+// than the bundled baseline catalog. Rows appear only once that provider's
+// key is configured — same gating posture as OpenRouter's expansion (never
+// flood the picker with models nobody can use). Zhipu's pay-as-you-go slot
+// is here so discovery can also surface GLM ids the baseline JSON predates.
+const DISCOVERED_API_KEY_PROVIDERS = [
+  { slot: 'zhipu', prefix: 'zhipu/', label: 'Zhipu AI' },
+  { slot: 'groq', prefix: 'groq/', label: 'Groq' },
+  { slot: 'xai', prefix: 'xai/', label: 'xAI (Grok)' },
+];
+
+// Rebuilds the discovered rows of the Cloud (API Key) group. Drops its own
+// rows first (tagged `discoveredProvider`) so repeated calls never
+// duplicate — the same ownership pattern applyOpenRouterModels uses.
+async function applyDiscoveredApiKeyModels() {
+  const apiKeyGroup = MODEL_GROUPS.find((g) => g.label === 'Cloud (API Key)');
+  if (!apiKeyGroup) return;
+  const rest = apiKeyGroup.models.filter((m) => !m.discoveredProvider);
+  let accounts = {};
+  try {
+    accounts = (await window.catalase?.settings?.listKeyAccounts?.()) || {};
+  } catch {
+    accounts = {};
+  }
+  const discovered = [];
+  for (const { slot, prefix, label } of DISCOVERED_API_KEY_PROVIDERS) {
+    const configured = (accounts[slot] || []).filter((a) => a.configured);
+    if (!configured.length) continue;
+    for (const acc of configured) {
+      const suffix = configured.length > 1 ? ` — ${acc.name}` : '';
+      for (const modelId of await discoverProviderModelsLive(slot, acc.id)) {
+        const fullId = `${prefix}${modelId}`;
+        if (discovered.some((m) => m.id === fullId)) continue;
+        discovered.push({
+          id: fullId,
+          label: `${modelId} (${label})${suffix}`,
+          provider: slot,
+          accountId: acc.id,
+          discoveredProvider: slot,
+        });
+      }
+    }
+  }
+  apiKeyGroup.models = [...rest, ...discovered];
+}
+
 // Builds the Subscription group's entries from GET /coding-plans + the
 // renderer's own BYOK key store -- the exact same two data sources
 // settingsPanel.js's renderCodingPlans() already cross-references to decide
@@ -170,9 +296,26 @@ async function buildSubscriptionModels() {
     if (p.auth_kind === 'api_key') {
       const configured = (accounts[p.settings_provider] || []).filter((a) => a.configured);
       if (!configured.length) continue;
-      for (const modelId of p.models || []) {
-        for (const acc of configured) {
-          const suffix = configured.length > 1 ? ` — ${acc.name}` : '';
+      const hardcoded = p.models || [];
+      for (const acc of configured) {
+        const suffix = configured.length > 1 ? ` — ${acc.name}` : '';
+        for (const modelId of hardcoded) {
+          models.push({
+            id: `openai/${modelId}`,
+            label: `${modelId.toUpperCase()} (${p.plan_name})${suffix}`,
+            provider: p.settings_provider,
+            accountId: acc.id,
+            accountName: acc.name,
+          });
+        }
+        // Live discovery: the hardcoded tuple above freezes at release time,
+        // so any GLM id Zhipu ships afterwards (glm-4.7, glm-5-turbo, …) was
+        // invisible until the next Catalase build — the exact gap next to
+        // editors that fetch each provider's /models endpoint live. Ask the
+        // provider what this account's key can actually use and append the
+        // extras; on any failure the fallback above is what ships.
+        for (const modelId of await discoverProviderModelsLive(p.settings_provider, acc.id)) {
+          if (hardcoded.includes(modelId)) continue;
           models.push({
             id: `openai/${modelId}`,
             label: `${modelId.toUpperCase()} (${p.plan_name})${suffix}`,
@@ -358,9 +501,20 @@ function renderGroups(selectEl, groups, previousValue) {
     selectEl.value = previousValue;
     return false;
   }
-  if (values.includes('qwen2.5-coder:1.5b')) {
-    selectEl.value = 'qwen2.5-coder:1.5b';
-  }
+  // Explicit, cheapest-first fallback chain. Without one, a machine that
+  // doesn't have the dev-default local model left selectEl.value untouched,
+  // so the browser fell back to the FIRST option in the FIRST group -- and
+  // catalog order puts the newest, heaviest, most expensive cloud model
+  // there (gemini-4-argon). That silently billed users for a flagship model
+  // they never chose. Never let list order decide the default.
+  const preferred = [
+    'qwen2.5-coder:1.5b',
+    ...values.filter((v) => isLocalModelValue(v)),
+    ...CHEAP_CLOUD_FALLBACKS,
+  ];
+  const pick = preferred.find((v) => values.includes(v));
+  if (pick) selectEl.value = pick;
+  else if (values.length) selectEl.value = values[0];
   return Boolean(previousValue);
 }
 
@@ -397,11 +551,23 @@ export const MODEL_CATALOG_CHANGED_EVENT = 'catalase:model-catalog-changed';
 
 async function fetchModelCatalog() {
   try {
-    const resp = await (window.catalase?.httpRelay?.request
-      ? window.catalase.httpRelay.request('/models/catalog')
-      : fetch('/api/models/catalog').then((r) => r.json()));
-    if (resp?.ok === false && resp?.error) return null;
-    return resp;
+    if (window.catalase?.httpRelay?.request) {
+      // httpRelay.request resolves to { ok, status, json, text } — the
+      // catalog body lives at .json, exactly like every sibling fetcher
+      // here (fetchOpenRouterModels reads res.json?.models,
+      // fetchCodingPlanProvidersOrNull reads res.json?.providers). This
+      // function used to return the WRAPPER, so refreshCatalogModels read
+      // data.models off { ok, status, json } — always undefined — and
+      // early-returned, keeping the five-entry seed. That made the Cloud
+      // (API Key) group seed-only on EVERY build, dev and installed
+      // alike, even while GET /models/catalog answered 200 with all 30
+      // models (found live 2026-11-27, alpha.5: backend healthy, group
+      // still on seed).
+      const resp = await window.catalase.httpRelay.request('/models/catalog');
+      if (!resp?.ok) return null;
+      return resp.json;
+    }
+    return await fetch('/api/models/catalog').then((r) => r.json());
   } catch {
     return null;
   }
@@ -459,6 +625,8 @@ async function refreshCatalogModels() {
     }
   }
   apiKeyGroup.models = expanded;
+  await applyOpenRouterModels(); // the line above dropped the OpenRouter rows; put them back before anyone re-renders
+  await applyDiscoveredApiKeyModels(); // same for the discovery-owned rows (Zhipu pay-as-you-go / Groq / xAI)
   window.dispatchEvent(new CustomEvent(MODEL_CATALOG_CHANGED_EVENT, { detail: { catalogVersion } }));
 }
 
@@ -490,6 +658,63 @@ export function getCatalogVersion() {
 // of this fix (collapsing/greying whatever's still unconfigured).
 let openRouterModelsFetched = false;
 let openRouterModelsCache = [];
+// Model ids the user typed in themselves (picker footer), for any API
+// provider: catalogs lag behind what providers serve, and aggregators such as
+// OpenRouter carry hundreds of models, so the fetched list can never be the
+// whole story. Stored as [{provider, id}]; the original format (a bare array
+// of OpenRouter slugs) is migrated on read.
+function loadCustomModels() {
+  try {
+    return normalizeStoredCustomModels(JSON.parse(localStorage.getItem(CUSTOM_MODELS_STORAGE_KEY) || '[]'));
+  } catch {
+    return [];
+  }
+}
+function saveCustomModels(list) {
+  try {
+    localStorage.setItem(CUSTOM_MODELS_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // Blocked storage: the id still works for this session via the in-memory
+    // group; it just will not be remembered after a restart.
+  }
+}
+
+// Rebuilds the OpenRouter rows of the Cloud (API Key) group from the cached
+// catalog + the user's own ids. Split out of refreshOpenRouterModels so that
+// refreshCatalogModels (which replaces the whole group) can re-apply it
+// immediately -- before this, saving a key or an account re-expanded the
+// catalog and silently dropped every OpenRouter row until the next 30s poll,
+// which read as "I can't select a model on OpenRouter".
+async function applyOpenRouterModels() {
+  const configured = await hasConfiguredKey('openrouter');
+  const apiKeyGroup = MODEL_GROUPS.find((g) => g.label === 'Cloud (API Key)');
+  if (!apiKeyGroup) return;
+  const autoEntry =
+    apiKeyGroup.models.find((m) => m.id === 'openrouter/auto') ||
+    { id: 'openrouter/auto', label: 'OpenRouter (auto-route, API Key)', provider: 'openrouter' };
+  // Drop everything this function owns (OpenRouter rows and every custom row)
+  // and rebuild it, so repeated calls never accumulate duplicates.
+  const rest = apiKeyGroup.models.filter((m) => m.provider !== 'openrouter' && !m.custom);
+  const real =
+    configured && openRouterModelsCache.length
+      ? openRouterModelsCache
+          .filter((m) => m.id !== 'auto') // OpenRouter's own catalog can itself list an 'auto' id -- the hardcoded entry above already covers that case
+          .map((m) => ({ id: `openrouter/${m.id}`, label: `${m.name} (OpenRouter)`, provider: 'openrouter' }))
+      : []; // no key (or not fetched yet): never 100+ rows nobody can use yet
+  // A typed id that the catalog (or another row) already lists shows once,
+  // as the catalog row.
+  const taken = new Set([autoEntry.id, ...rest.map((m) => m.id), ...real.map((m) => m.id)]);
+  const custom = loadCustomModels()
+    .map((c) => ({
+      id: fullCustomModelId(c.provider, c.id),
+      label: `${c.id} (${customProvider(c.provider)?.label || c.provider}, custom)`,
+      provider: c.provider,
+      custom: true,
+    }))
+    .filter((m) => !taken.has(m.id));
+  apiKeyGroup.models = [autoEntry, ...custom, ...rest, ...real];
+}
+
 async function refreshOpenRouterModels() {
   if (!openRouterModelsFetched) {
     const models = await fetchOpenRouterModels();
@@ -559,16 +784,32 @@ export function createTaskModelSelector(container, { value = '', onChange } = {}
 
   refreshInstalledModels();
   refreshSubscriptionModels();
+  // The Cloud (API Key) group starts as CLOUD_API_KEY_SEED: five entries,
+  // one per provider. Only refreshCatalogModels() replaces it with the real
+  // catalog (30 API-key models). This factory registered that function as a
+  // CODING_PLANS_CHANGED_EVENT listener below but never called it at
+  // construction, so unless a coding-plan event happened to fire, the group
+  // stayed on the seed for the whole session -- the picker offered exactly
+  // one model per provider (Opus 5.5, Sonnet 5.5, GPT-6 Astra, Gemini 4
+  // Argon) and no way to choose Sonnet 4.6, GPT-5.5, Gemini 2.5 Flash or any
+  // other shipped model. The main selector (createModelSelector) always got
+  // this right; only this one was missing the call.
+  refreshCatalogModelsAndRerender();
   refreshOpenRouterModels().then(() => {
     const current = selectEl.value;
     renderGroups(selectEl, MODEL_GROUPS, current);
     if (current) selectEl.value = current;
   });
+  // The backend may not be up yet at construction; re-fetch when it is, the
+  // same way createModelSelector does.
+  runOnEveryBackendReady('task-model-catalog-refresh', refreshCatalogModelsAndRerender);
   window.addEventListener(OLLAMA_MODELS_CHANGED_EVENT, refreshInstalledModels);
   window.addEventListener(CODING_PLANS_CHANGED_EVENT, refreshSubscriptionModels);
   // Per-account rows in the Cloud (API Key) group — see twin listener in
-  // createModelSelector for the same reasoning.
-  window.addEventListener(CODING_PLANS_CHANGED_EVENT, refreshCatalogModels);
+  // createModelSelector for the same reasoning. Re-renders as well as
+  // refetches: refreshCatalogModels alone only mutates MODEL_GROUPS, so
+  // without a redraw this <select> kept showing the previous options.
+  window.addEventListener(CODING_PLANS_CHANGED_EVENT, refreshCatalogModelsAndRerender);
   // A model installed/uninstalled or a coding-plan connected/disconnected
   // OUTSIDE this app's own Install/Delete buttons (a manual `ollama pull` in
   // a terminal, or simply already being installed from a much earlier
@@ -584,9 +825,30 @@ export function createTaskModelSelector(container, { value = '', onChange } = {}
   // above) has not yet succeeded -- e.g. it failed or timed out -- letting a
   // long-lived window recover the real OpenRouter catalog instead of being
   // stuck on just 'openrouter/auto' for its whole session.
-  const intervalId = setInterval(() => { refreshInstalledModels(); refreshSubscriptionModels(); refreshOpenRouterModelsAndRerender(); }, 30000);
-  const focusListener = () => { refreshInstalledModels(); refreshSubscriptionModels(); refreshOpenRouterModelsAndRerender(); };
+  const intervalId = setInterval(() => { refreshInstalledModels(); refreshSubscriptionModels(); refreshOpenRouterModelsAndRerender(); maybeRecoverCatalog(); refreshDiscoveredModelsAndRerender(); }, 30000);
+  const focusListener = () => { refreshInstalledModels(); refreshSubscriptionModels(); refreshOpenRouterModelsAndRerender(); maybeRecoverCatalog(); refreshDiscoveredModelsAndRerender(); };
   window.addEventListener('focus', focusListener);
+
+  // Only retries while the catalog has never loaded (e.g. the backend was
+  // still starting at construction). Once it succeeds this is a no-op, so
+  // the poll does not re-fetch 30 models every 30s forever.
+  function maybeRecoverCatalog() {
+    if (!catalogFetched) refreshCatalogModelsAndRerender();
+  }
+
+  async function refreshDiscoveredModelsAndRerender() {
+    await applyDiscoveredApiKeyModels();
+    const current = selectEl.value;
+    renderGroups(selectEl, MODEL_GROUPS, current);
+    if (current) selectEl.value = current;
+  }
+
+  async function refreshCatalogModelsAndRerender() {
+    await refreshCatalogModels();
+    const current = selectEl.value;
+    renderGroups(selectEl, MODEL_GROUPS, current);
+    if (current) selectEl.value = current;
+  }
 
   async function refreshOpenRouterModelsAndRerender() {
     await refreshOpenRouterModels();
@@ -663,9 +925,87 @@ const ALWAYS_UNLOCKED_GROUPS = new Set(['Local (Ollama)', 'Cloud (Subscription)'
 // popover never drifts from the real <select> it mirrors. `configuredKeys`
 // is a plain {providerId: bool} map fetched once per render pass (cheap,
 // local IPC call) so per-model provider checks below don't each re-fetch.
-function renderTieredPopover(popoverEl, groups, selectEl, configuredKeys, onPick) {
+function renderTieredPopover(popoverEl, groups, selectEl, configuredKeys, onPick, ui = {}) {
   popoverEl.innerHTML = '';
   const selectedId = selectEl.value;
+  const query = ui.query || '';
+  const totalRows = groups.reduce((n, g) => n + g.models.length, 0);
+
+  // Search appears once the list is long enough to need it (a connected
+  // OpenRouter key alone adds 300+ rows) -- and stays while a query is
+  // active so a query with no hits can still be edited or cleared.
+  if (ui.onQuery && (totalRows > 12 || query)) {
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'model-picker-search';
+    search.placeholder = `Search ${totalRows} models…`;
+    search.value = query;
+    search.setAttribute('aria-label', 'Search models');
+    search.addEventListener('input', () => ui.onQuery(search.value));
+    search.addEventListener('click', (e) => e.stopPropagation());
+    popoverEl.appendChild(search);
+    if (ui.focusSearch) {
+      queueMicrotask(() => {
+        search.focus();
+        search.setSelectionRange(search.value.length, search.value.length);
+      });
+    }
+  }
+
+  // "Model not listed?" -- any valid id is usable for any API provider, even
+  // when the fetched catalog is stale, truncated or unreachable.
+  function appendCustomFooter() {
+    if (!ui.onAddCustom) return;
+    const box = document.createElement('div');
+    box.className = 'model-picker-custom';
+    const hint = document.createElement('div');
+    hint.className = 'model-picker-custom-hint';
+    hint.textContent = 'Model not listed? Add a model id for an API provider:';
+    const row = document.createElement('div');
+    row.className = 'model-picker-custom-row';
+    const providerSel = document.createElement('select');
+    providerSel.className = 'model-picker-custom-provider';
+    providerSel.setAttribute('aria-label', 'Provider for the custom model id');
+    for (const p of CUSTOM_MODEL_PROVIDERS) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.label;
+      providerSel.appendChild(opt);
+    }
+    providerSel.value = ui.provider || CUSTOM_MODEL_PROVIDERS[0].id;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.setAttribute('aria-label', 'Custom model id');
+    const syncPlaceholder = () => { input.placeholder = customProvider(providerSel.value)?.placeholder || ''; };
+    syncPlaceholder();
+    providerSel.addEventListener('change', () => { syncPlaceholder(); ui.onProviderChange?.(providerSel.value); });
+    providerSel.addEventListener('click', (e) => e.stopPropagation());
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.textContent = 'Add';
+    const submit = () => ui.onAddCustom(input.value, providerSel.value);
+    add.addEventListener('click', (e) => { e.stopPropagation(); submit(); });
+    input.addEventListener('click', (e) => e.stopPropagation());
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); submit(); }
+    });
+    row.appendChild(providerSel);
+    row.appendChild(input);
+    row.appendChild(add);
+    box.appendChild(hint);
+    box.appendChild(row);
+    if (ui.error) {
+      const err = document.createElement('div');
+      err.className = 'model-picker-custom-error';
+      err.textContent = ui.error;
+      box.appendChild(err);
+    }
+    popoverEl.appendChild(box);
+  }
+
+  if (query) {
+    groups = groups.map((g) => ({ ...g, models: filterModelsByQuery(g.models, query) }));
+  }
 
   function isUnlocked(group, model) {
     if (ALWAYS_UNLOCKED_GROUPS.has(group.label)) return true;
@@ -701,6 +1041,17 @@ function renderTieredPopover(popoverEl, groups, selectEl, configuredKeys, onPick
       chip.title = 'Requires separate credit purchase — select to learn more';
       row.appendChild(chip);
     }
+    if (model.custom && ui.onRemoveCustom) {
+      const remove = document.createElement('span');
+      remove.className = 'model-picker-row-remove';
+      remove.textContent = '×';
+      remove.title = 'Remove this custom model id';
+      remove.addEventListener('click', (e) => {
+        e.stopPropagation();
+        ui.onRemoveCustom(model.id);
+      });
+      row.appendChild(remove);
+    }
     if (!unlocked) {
       const lock = document.createElement('span');
       lock.className = 'model-picker-row-lock';
@@ -724,8 +1075,9 @@ function renderTieredPopover(popoverEl, groups, selectEl, configuredKeys, onPick
   if (!tier1Models.length && !tier2Models.length) {
     const empty = document.createElement('div');
     empty.className = 'model-picker-empty';
-    empty.textContent = 'No models available yet.';
+    empty.textContent = query ? `No models match "${query}".` : 'No models available yet.';
     popoverEl.appendChild(empty);
+    appendCustomFooter();
     return;
   }
 
@@ -764,7 +1116,8 @@ function renderTieredPopover(popoverEl, groups, selectEl, configuredKeys, onPick
     popoverEl.appendChild(header);
 
     const tier2Body = document.createElement('div');
-    tier2Body.hidden = true;
+    tier2Body.hidden = !query;
+    if (query) header.setAttribute('aria-expanded', 'true');
     let lastTier2Group = null;
     for (const { group, model } of tier2Models) {
       if (group.label !== lastTier2Group) {
@@ -796,6 +1149,17 @@ function renderTieredPopover(popoverEl, groups, selectEl, configuredKeys, onPick
       tier2Body.hidden = expanded;
     });
   }
+  // Icon legend (user-reported 2026-11-27: the row icons had no visible
+  // meaning anywhere). Shown only when at least one such row exists, so a
+  // user with every key configured sees no legend noise. Rows themselves
+  // already carry hover tooltips; this is the at-a-glance version.
+  if (tier2Models.length || groups.some((g) => g.models.some((m) => Array.isArray(m.flags) && m.flags.includes('paid-addon')))) {
+    const legend = document.createElement('div');
+    legend.className = 'model-picker-legend';
+    legend.textContent = '🔒 needs an API key in Settings · ⚡ needs separate credits';
+    popoverEl.appendChild(legend);
+  }
+  appendCustomFooter();
 }
 
 export function createModelSelector(container, { onChange } = {}) {
@@ -847,8 +1211,56 @@ export function createModelSelector(container, { onChange } = {}) {
       selectEl.value = id;
       notifySelectionChanged();
       closePopover();
-    });
+    }, pickerUi);
   }
+
+  let pickerQuery = '';
+  let pickerError = '';
+  let pickerProvider = CUSTOM_MODEL_PROVIDERS[0].id;
+  let focusSearchNext = false;
+  const pickerUi = {
+    get query() { return pickerQuery; },
+    get error() { return pickerError; },
+    get focusSearch() { const f = focusSearchNext; focusSearchNext = false; return f; },
+    onQuery(q) {
+      pickerQuery = q;
+      focusSearchNext = true;
+      syncPickerUi();
+    },
+    get provider() { return pickerProvider; },
+    onProviderChange(id) { pickerProvider = id; },
+    async onAddCustom(raw, providerId) {
+      pickerProvider = providerId;
+      const result = addCustomModel(loadCustomModels(), raw, providerId);
+      if (result.error) {
+        pickerError = result.error;
+        syncPickerUi();
+        return;
+      }
+      saveCustomModels(result.list);
+      await applyOpenRouterModels();
+      await refreshConfiguredKeys();
+      const fullId = fullCustomModelId(providerId, result.entry.id);
+      renderGroups(selectEl, MODEL_GROUPS, selectEl.value);
+      if (configuredKeys[providerId]) {
+        pickerError = '';
+        pickerQuery = '';
+        selectEl.value = fullId;
+        notifySelectionChanged();
+        closePopover();
+      } else {
+        pickerError = `Added. Save a ${customProvider(providerId)?.label || providerId} API key in Settings to use it.`;
+      }
+      syncPickerUi();
+    },
+    async onRemoveCustom(fullId) {
+      saveCustomModels(removeCustomModel(loadCustomModels(), fullId));
+      await applyOpenRouterModels();
+      const fellBack = renderGroups(selectEl, MODEL_GROUPS, selectEl.value);
+      if (fellBack) notifySelectionChanged();
+      syncPickerUi();
+    },
+  };
 
   function openPopover() {
     popoverEl.hidden = false;
@@ -934,11 +1346,15 @@ export function createModelSelector(container, { onChange } = {}) {
     });
   }
 
-  renderGroups(selectEl, MODEL_GROUPS, null);
+  // Seed from the last explicit choice so a restart doesn't silently
+  // re-default (and, before the fallback chain existed, land on the
+  // newest/most expensive cloud model in catalog order).
+  renderGroups(selectEl, MODEL_GROUPS, loadSelectedModel());
   refreshConfiguredKeys().then(syncPickerUi);
 
   selectEl.addEventListener('change', () => {
     const option = selectEl.selectedOptions[0];
+    saveSelectedModel(option ? option.value : null);
     onChange && onChange(optionToSelection(option));
     syncPickerUi();
     // The entitlement modal matches on `model.id` (the backend-facing id)
@@ -1034,12 +1450,40 @@ export function createModelSelector(container, { onChange } = {}) {
   // above) has not yet succeeded -- e.g. it failed or timed out -- letting a
   // long-lived window recover the real OpenRouter catalog instead of being
   // stuck on just 'openrouter/auto' for its whole session.
-  const intervalId = setInterval(() => { refreshInstalledModels(); refreshSubscriptionModels(); refreshOpenRouterModelsAndRerender(); }, 30000);
-  const focusListener = () => { refreshInstalledModels(); refreshSubscriptionModels(); refreshOpenRouterModelsAndRerender(); };
+  const intervalId = setInterval(() => { refreshInstalledModels(); refreshSubscriptionModels(); refreshOpenRouterModelsAndRerender(); maybeRecoverCatalog(); refreshDiscoveredModelsAndRerender(); }, 30000);
+  const focusListener = () => { refreshInstalledModels(); refreshSubscriptionModels(); refreshOpenRouterModelsAndRerender(); maybeRecoverCatalog(); refreshDiscoveredModelsAndRerender(); };
   window.addEventListener('focus', focusListener);
 
   async function refreshOpenRouterModelsAndRerender() {
     await refreshOpenRouterModels();
+    const previousValue = selectEl.value;
+    const fellBack = renderGroups(selectEl, MODEL_GROUPS, previousValue);
+    if (fellBack) notifySelectionChanged();
+    else refreshConfiguredKeys().then(syncPickerUi);
+  }
+
+  // Twin of createTaskModelSelector's recovery (commit "Load the model
+  // catalog in the task model selector"): without this, a first
+  // refreshCatalogModels() that fired while the backend was still cold-
+  // starting (~37s) left this picker on the five-entry CLOUD_API_KEY_SEED
+  // for the whole session -- the main selector had the construction-time
+  // call and the backend-ready hook but NO retry in its own periodic poll,
+  // so the failure latched (found by RCA of a live "Search 18 models…"
+  // screenshot: exactly the 5 seed rows + subscription + local, no catalog).
+  function maybeRecoverCatalog() {
+    if (!catalogFetched) refreshCatalogModelsAndRerender();
+  }
+
+  async function refreshCatalogModelsAndRerender() {
+    await refreshCatalogModels();
+    const previousValue = selectEl.value;
+    const fellBack = renderGroups(selectEl, MODEL_GROUPS, previousValue);
+    if (fellBack) notifySelectionChanged();
+    else refreshConfiguredKeys().then(syncPickerUi);
+  }
+
+  async function refreshDiscoveredModelsAndRerender() {
+    await applyDiscoveredApiKeyModels();
     const previousValue = selectEl.value;
     const fellBack = renderGroups(selectEl, MODEL_GROUPS, previousValue);
     if (fellBack) notifySelectionChanged();

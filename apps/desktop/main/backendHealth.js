@@ -7,7 +7,7 @@
 // byte-for-byte the original implementation -- this was a move, not a rewrite.
 const http = require('node:http');
 
-// Returns { healthy, version } -- version is whatever /health's JSON body
+// Returns { healthy, version, reason } (reason only when unhealthy) -- version is whatever /health's JSON body
 // reports (undefined for an old backend built before /health started
 // returning one, which reclaimStalePort treats the same as a version
 // mismatch: unknown is never assumed safe to reuse).
@@ -17,7 +17,7 @@ function checkHealth(timeoutMs) {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {
-        if (res.statusCode !== 200) return resolve({ healthy: false });
+        if (res.statusCode !== 200) return resolve({ healthy: false, reason: `HTTP ${res.statusCode}` });
         try {
           const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
           resolve({ healthy: true, version: body.version });
@@ -26,10 +26,10 @@ function checkHealth(timeoutMs) {
         }
       });
     });
-    req.on('error', () => resolve({ healthy: false }));
+    req.on('error', (err) => resolve({ healthy: false, reason: (err && err.code) || 'connection error' }));
     req.on('timeout', () => {
       req.destroy();
-      resolve({ healthy: false });
+      resolve({ healthy: false, reason: `no answer in ${timeoutMs} ms` });
     });
   });
 }

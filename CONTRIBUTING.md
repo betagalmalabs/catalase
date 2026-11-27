@@ -45,9 +45,11 @@ cd packages/ai-backend && .venv/Scripts/python -m pytest -q     # ~434 tests
 cd apps/desktop && CI=true npm run test:smoke                   # real Electron UI
 ```
 
-The `apps/desktop/scripts/` directory also carries ~110 area-specific Playwright
-sweeps (`node scripts/sweep-<Area>-<scenario>.js`) that drive the real Electron
-app against the real backend — the project's preferred regression instrument.
+The one-off area sweeps (`sweep-<Area>-<scenario>.js`) that used to live in
+`apps/desktop/scripts/` were archived before 1.0.0-alpha.1 and can still be
+read in git history. End-to-end coverage now comes from the black-box Playwright
+suite that the release workflow runs against the built installer (see
+`docs/RELEASING.md`).
 
 The smoke test drives the actual app (real clicks, real WebSocket, real git) and
 needs the ai-backend running on `127.0.0.1:7432` plus Ollama with

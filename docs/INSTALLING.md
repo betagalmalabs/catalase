@@ -1,21 +1,23 @@
 # Installing Catalase
 
-Current release: **0.0.06-Alpha.2**. Alpha software: expect rough edges, and
+Current release: **1.0.0-Alpha.6**. Alpha software: expect rough edges, and
 please report them.
 
 ## Windows
 
-1. Download `Catalase-Setup-<version>.exe` from the
-   [Releases page](https://github.com/betagalmalabs/catalase/releases).
-2. Optional: compare its SHA-256 with `SHA256SUMS.txt` from the same release
+1. Register (free) at [gate.catalase.dev](https://gate.catalase.dev): enter
+   your name and email, agree, and open the link we email you. Then download
+   `Catalase-Setup-<version>.exe` from the downloads page.
+2. Optional: compare its SHA-256 with `SHA256SUMS.txt` attached to the
+   matching [GitHub release](https://github.com/betagalmalabs/catalase/releases)
    (`certutil -hashfile Catalase-Setup-<version>.exe SHA256`).
 3. Run it. If Windows shows **"Windows protected your PC"**, click
    **More info**, then **Run anyway**.
 
    The 0.0.01-Alpha installer is **not code-signed**, so Windows also shows
    "Unknown publisher". That is expected for this alpha. Because there is no
-   signature to inspect, download only from the Releases page above and use
-   the checksum in step 2 to confirm the file matches what was published.
+   signature to inspect, download only from the page in step 1 and use the
+   checksum in step 2 to confirm the file matches what was published.
 4. Pick an install folder. By default Catalase installs for your user only,
    so no administrator prompt appears. If you choose to install for all
    users, it installs under `C:\Program Files\Catalase` and Windows asks for
@@ -27,8 +29,15 @@ If you have an older development build (1.0.x), uninstall it first.
 
 - **AppImage** (recommended, updates itself): `chmod +x Catalase-*.AppImage`
   and run it.
-- **.deb**: `sudo apt install ./Catalase-*.deb`. A .deb cannot update itself;
-  download the next release to upgrade.
+  If it takes a minute or more to open a window (seen on Fedora 45 with the
+  COSMIC desktop), the AppImage's compressed mount is slow on your machine. Run
+  it unpacked instead: `./Catalase-*.AppImage --appimage-extract-and-run`, or
+  extract it once with `--appimage-extract` and start `squashfs-root/AppRun`.
+- **.deb** (Debian, Ubuntu): `sudo apt install ./Catalase-*.deb`. A .deb cannot update
+  itself; download the next release to upgrade.
+- **.rpm** (Fedora, RHEL, openSUSE): `sudo dnf install ./catalase-desktop-*.rpm`. Prefer
+  it over the AppImage on Fedora. It installs unpacked on disk and starts fast; like the
+  .deb it cannot update itself.
 
 ## Updates
 
@@ -39,3 +48,12 @@ check on demand from **Help > Check for Updates...**, or turn automatic
 checks off in Settings > About.
 
 Updates are available from the Windows installer and the Linux AppImage.
+
+**Activate updates once.** Official updates come from the registered-users
+server, so the installed app needs its own key: open **Settings > About**,
+choose **Activate updates**, and approve the code shown in the app on the page
+that opens (sign in with the same email). The key is stored in your operating
+system's credential store, belongs to this installation only, and can be
+removed with **Deactivate**. Without it Catalase keeps working; it just does
+not receive updates. An account can activate up to five installations. A
+build made from source has no update server and shows no activation option.

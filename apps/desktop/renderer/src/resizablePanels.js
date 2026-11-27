@@ -549,9 +549,6 @@ export function makeResizable(panelEl, { axis, edge, min, max, initial, storageK
 
   const onPointerDown = (event) => {
     dragging = true;
-    if (isHorizontal) {
-      const t = isFiller() && edge === 'start' ? visualPrevRegistered(panelEl) : null;
-    }
     startPos = isHorizontal ? event.clientX : event.clientY;
     // For the filler panel, the RENDERED width is "basis + slack" -- starting
     // the drag math from it would pin next to the filled size (clamped by

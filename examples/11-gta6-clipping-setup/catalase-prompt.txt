@@ -1,0 +1,22 @@
+Paste this into Catalase's chat with the mode set to "📝 Plan" (so it drafts a
+plan you approve before anything runs). One paste — Catalase does the rest.
+
+────────────────────────────────────────────────────────────────────────────
+
+Set up a LOCAL-ONLY GTA6 clip pipeline in this folder. No cloud API keys —
+use my local Ollama model for anything that needs a model.
+
+1. Clone https://github.com/haziqahmedqasmi/PeakCut into ./PeakCut
+2. Make sure yt-dlp and ffmpeg are installed (pip install yt-dlp pillow requests;
+   tell me if ffmpeg is missing from PATH).
+3. Write clipper.py that:
+   - downloads this Short: https://www.youtube.com/shorts/bw5ZIf2HkwU
+   - extracts 1 frame per second with ffmpeg
+   - scores each frame for "clip-worthiness" (action, explosions, stunts, funny
+     moments) using my LOCAL Ollama model — prefer llava if I have it, else fall
+     back to gemma3 + brightness variance
+   - writes the top 3 timestamps to clip_timestamps.json
+4. Run clipper.py and show me the top moments.
+5. Explain how to feed clip_timestamps.json to PeakCut to cut the final clips.
+
+Keep everything local. Do not call OpenAI, Anthropic, or any paid API.

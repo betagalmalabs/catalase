@@ -14,6 +14,7 @@
 #>
 param([switch]$SkipVerify)
 $ErrorActionPreference = 'Stop'
+$StartDir = (Get-Location).Path   # the build changes directory; put the caller back afterwards
 
 $Root    = Split-Path -Parent $PSScriptRoot
 $Backend = Join-Path $Root 'packages\ai-backend'
@@ -24,6 +25,7 @@ function Run([string]$exe, [string[]]$args_) {
   if ($LASTEXITCODE -ne 0) { throw "Command failed ($LASTEXITCODE): $exe $($args_ -join ' ')" }
 }
 
+try {
 Step 'Finding Python 3.11+'
 $py = $null
 $candidates = @(
@@ -75,3 +77,4 @@ if (-not $SkipVerify) {
 
 Step 'Done'
 Get-Item $exe | ForEach-Object { '{0}  ({1:N1} MB)' -f $_.FullName, ($_.Length / 1MB) }
+} finally { Set-Location $StartDir }

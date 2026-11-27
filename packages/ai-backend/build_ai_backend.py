@@ -93,6 +93,17 @@ def main() -> None:
         "matplotlib",
         "--add-data",
         f"{TIKTOKEN_CACHE_DIR}{add_data_sep}tiktoken_cache",
+        # model_catalog.py loads the bundled baseline from
+        # <_MEIPASS>/data/model_catalog_baseline.json when frozen. This file
+        # was never added here, so in EVERY packaged release the frozen exe
+        # 500'd on GET /models/catalog (FileNotFoundError inside
+        # _load_baseline) and the app's model pickers silently fell back to
+        # their five-entry placeholder seeds — the root cause of the "the
+        # picker only shows a handful of models" reports against installs
+        # that never reproduced from source. Destination "data/" matches the
+        # non-frozen layout (Path(__file__).parent / "data").
+        "--add-data",
+        f"{ROOT / 'data' / 'model_catalog_baseline.json'}{add_data_sep}data",
         # llamacpp_worker.py is spawned as a standalone subprocess under a
         # separate, user-chosen interpreter (see llamacpp_external.py's
         # check_interpreter()) -- nothing in main.py imports it, so

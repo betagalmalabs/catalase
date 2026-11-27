@@ -56,6 +56,36 @@ def set_external_interpreter(interpreter_path: str | None) -> None:
         data.pop("external_interpreter", None)
     _CONFIG_PATH.write_text(json.dumps(data, indent=2))
 
+# Which local inference backend chat uses: "auto" (Ollama when its daemon is
+# running, llama.cpp over Ollama's downloaded GGUFs when it is not), "ollama",
+# or "llamacpp". Stored beside the external-interpreter path, machine-wide.
+BACKEND_CHOICES = ("auto", "ollama", "llamacpp")
+DEFAULT_BACKEND = "auto"
+
+
+def get_backend_preference() -> str:
+    import json
+
+    try:
+        value = json.loads(_CONFIG_PATH.read_text()).get("backend_preference")
+    except (FileNotFoundError, ValueError, OSError):
+        return DEFAULT_BACKEND
+    return value if value in BACKEND_CHOICES else DEFAULT_BACKEND
+
+
+def set_backend_preference(choice: str) -> None:
+    import json
+
+    if choice not in BACKEND_CHOICES:
+        raise ValueError(f"backend must be one of {BACKEND_CHOICES}, got {choice!r}")
+    _CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    data = {}
+    with contextlib.suppress(FileNotFoundError, ValueError, OSError):
+        data = json.loads(_CONFIG_PATH.read_text())
+    data["backend_preference"] = choice
+    _CONFIG_PATH.write_text(json.dumps(data, indent=2))
+
+
 # Quantization tiers, ordered from smallest/fastest-loading to
 # largest/highest-fidelity. Picked per detected hardware in
 # recommended_quantization() below. These are llama.cpp's own standard GGUF
@@ -268,6 +298,7 @@ class LlamaCppClient:
     def __init__(self) -> None:
         self._llm = None
         self._loaded_model_path: Path | None = None
+        self._loaded_n_ctx: int | None = None
 
     def load(self, model_path: Path, *, n_gpu_layers: int | None = None, n_ctx: int = 4096) -> None:
         if not is_available():
@@ -278,15 +309,27 @@ class LlamaCppClient:
             )
         from llama_cpp import Llama
 
-        if self._loaded_model_path == model_path and self._llm is not None:
+        if self._loaded_model_path == model_path and self._loaded_n_ctx == n_ctx and self._llm is not None:
             return  # already resident — avoid reloading the same weights
 
         profile = detect_hardware()
         layers = n_gpu_layers if n_gpu_layers is not None else recommended_gpu_layers(profile)
         self._llm = Llama(model_path=str(model_path), n_gpu_layers=layers, n_ctx=n_ctx, verbose=False)
         self._loaded_model_path = model_path
+        self._loaded_n_ctx = n_ctx
 
-    async def stream_chat(self, *, message: str, max_tokens: int = 1024) -> AsyncIterator[str]:
+    def complete(self, *, messages: list[dict], max_tokens: int = 2048) -> str:
+        """One non-streaming chat turn over a whole message history (blocking:
+        call it from a thread)."""
+        if self._llm is None:
+            raise RuntimeError("No model loaded — call load() first.")
+        result = self._llm.create_chat_completion(messages=messages, max_tokens=max_tokens, temperature=0.2)
+        return result["choices"][0]["message"].get("content") or ""
+
+    async def stream_chat(self, *, message: str, max_tokens: int = 1024, chat: bool = False) -> AsyncIterator[str]:
+        """chat=True applies the chat template embedded in the GGUF (what an
+        instruct model expects, and what Ollama's /api/generate does for the
+        caller); chat=False is a raw text completion."""
         if self._llm is None:
             raise RuntimeError("No model loaded — call load() first.")
         # llama-cpp-python's create_completion(stream=True) is a blocking
@@ -301,9 +344,17 @@ class LlamaCppClient:
 
         def _produce() -> None:
             try:
-                for chunk in self._llm.create_completion(message, max_tokens=max_tokens, stream=True):
-                    token = chunk["choices"][0]["text"]
-                    loop.call_soon_threadsafe(queue.put_nowait, token)
+                if chat:
+                    stream = self._llm.create_chat_completion(
+                        messages=[{"role": "user", "content": message}], max_tokens=max_tokens, stream=True
+                    )
+                    for chunk in stream:
+                        token = chunk["choices"][0].get("delta", {}).get("content")
+                        if token:
+                            loop.call_soon_threadsafe(queue.put_nowait, token)
+                else:
+                    for chunk in self._llm.create_completion(message, max_tokens=max_tokens, stream=True):
+                        loop.call_soon_threadsafe(queue.put_nowait, chunk["choices"][0]["text"])
             finally:
                 loop.call_soon_threadsafe(queue.put_nowait, None)
 

@@ -18,8 +18,12 @@ Requests (stdin):
     -> {"ok": true} if llama_cpp imports here, else {"ok": false, "error": "..."}
   {"cmd": "load", "model_path": "...", "n_gpu_layers": -1, "n_ctx": 4096}
     -> {"ok": true} or {"ok": false, "error": "..."}
-  {"cmd": "stream_chat", "message": "...", "max_tokens": 1024}
+  {"cmd": "stream_chat", "message": "...", "max_tokens": 1024, "chat": false}
+    ("chat": true applies the GGUF's own chat template instead of a raw completion)
     -> zero or more {"token": "..."} lines, then {"done": true} or {"ok": false, "error": "..."}
+  {"cmd": "complete", "messages": [...], "max_tokens": 2048}
+    (non-streaming chat turn over a full message history, GGUF's own chat template)
+    -> {"ok": true, "text": "..."} or {"ok": false, "error": "..."}
   {"cmd": "detect_source_quant", "model_path": "..."}
     -> {"ok": true, "quant": "Q4_K_M"} or {"ok": true, "quant": null}
   {"cmd": "quit"}
@@ -39,6 +43,7 @@ def _write(obj: dict) -> None:
 def main() -> int:
     llm = None
     loaded_path = None
+    loaded_ctx = None
 
     for line in sys.stdin:
         line = line.strip()
@@ -61,14 +66,17 @@ def main() -> int:
                 from llama_cpp import Llama
 
                 model_path = req["model_path"]
-                if loaded_path != model_path or llm is None:
+                n_ctx = req.get("n_ctx", 4096)
+                if loaded_path != model_path or loaded_ctx != n_ctx or llm is None:
+                    llm = None  # free the old weights before loading the next
                     llm = Llama(
                         model_path=model_path,
                         n_gpu_layers=req.get("n_gpu_layers", 0),
-                        n_ctx=req.get("n_ctx", 4096),
+                        n_ctx=n_ctx,
                         verbose=False,
                     )
                     loaded_path = model_path
+                    loaded_ctx = n_ctx
                 _write({"ok": True})
 
             elif cmd == "detect_source_quant":
@@ -88,11 +96,33 @@ def main() -> int:
                 if llm is None:
                     _write({"ok": False, "error": "No model loaded — send a 'load' command first."})
                     continue
-                for chunk in llm.create_completion(req["message"], max_tokens=req.get("max_tokens", 1024), stream=True):
-                    token = chunk["choices"][0]["text"]
-                    if token:
-                        _write({"token": token})
+                if req.get("chat"):
+                    stream = llm.create_chat_completion(
+                        messages=[{"role": "user", "content": req["message"]}],
+                        max_tokens=req.get("max_tokens", 1024),
+                        stream=True,
+                    )
+                    for chunk in stream:
+                        token = chunk["choices"][0].get("delta", {}).get("content")
+                        if token:
+                            _write({"token": token})
+                else:
+                    for chunk in llm.create_completion(req["message"], max_tokens=req.get("max_tokens", 1024), stream=True):
+                        token = chunk["choices"][0]["text"]
+                        if token:
+                            _write({"token": token})
                 _write({"done": True})
+
+            elif cmd == "complete":
+                if llm is None:
+                    _write({"ok": False, "error": "No model loaded — send a 'load' command first."})
+                    continue
+                result = llm.create_chat_completion(
+                    messages=req["messages"],
+                    max_tokens=req.get("max_tokens", 2048),
+                    temperature=req.get("temperature", 0.2),
+                )
+                _write({"ok": True, "text": result["choices"][0]["message"].get("content") or ""})
 
             elif cmd == "quit":
                 return 0

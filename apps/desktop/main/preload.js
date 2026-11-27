@@ -89,6 +89,20 @@ contextBridge.exposeInMainWorld('catalase', {
     },
   },
 
+  // Activation for official updates (main/updateAuth.js). Status: { state: inactive | pending | active | error,
+  // email, userCode, message, gated }.
+  updateAuth: {
+    getStatus: () => ipcRenderer.invoke('updateAuth:getStatus'),
+    activate: () => ipcRenderer.invoke('updateAuth:activate'),
+    cancel: () => ipcRenderer.invoke('updateAuth:cancel'),
+    deactivate: () => ipcRenderer.invoke('updateAuth:deactivate'),
+    onStatus: (callback) => {
+      const listener = (_event, status) => callback(status);
+      ipcRenderer.on('updateAuth:status', listener);
+      return () => ipcRenderer.removeListener('updateAuth:status', listener);
+    },
+  },
+
   errorLog: {
     append: (entry) => ipcRenderer.invoke('errorLog:append', entry),
     path: () => ipcRenderer.invoke('errorLog:path'),
@@ -103,6 +117,12 @@ contextBridge.exposeInMainWorld('catalase', {
     // testKey accepts an optional accountId (saved-account path) OR an inline
     // key (unsaved-add/edit path). Either, or neither.
     testKey: (provider, opts = {}) => ipcRenderer.invoke('settings:testKey', { provider, ...opts }),
+    // discoverModels lists a saved key's live models from the provider's own
+    // /models endpoint (backend /providers/models). accountId optional —
+    // falls back to the first account. The raw key never reaches the
+    // renderer: main.js reads it from safeStorage and posts it to the
+    // backend itself, so this returns model ids only.
+    discoverModels: (provider, opts = {}) => ipcRenderer.invoke('settings:discoverModels', { provider, ...opts }),
     // Returns the raw stored key so the renderer can attach it to a single
     // outgoing chat request to the ai-backend. Never logged, never rendered
     // — settings:listKeys / listKeyAccounts are the only channels that return

@@ -1,15 +1,21 @@
-"""Model catalog — baseline JSON + optional remote fetch infrastructure.
+"""Model catalog — baseline JSON + remote fetch.
 
-The baseline JSON (data/model_catalog_baseline.json) ships with the installer
-and is always authoritative for 0.0.3-alpha. The remote-fetch path is wired
-but gated behind REMOTE_CATALOG_URL = None so it never fires until the
-catalog endpoint is live and verified (see the comment at
-REMOTE_CATALOG_URL: the domain must be owned and verified first). Then set:
+The baseline JSON (data/model_catalog_baseline.json) ships with the
+installer and is always present; the remote catalog
+(https://catalase.dev/models/catalog.json, served as a static file by the
+website build — see that repo's catalase-site/models/) is fetched on a 24h
+cache cycle and merged on top, so models shipped after an installer release
+still appear without an app update. Baseline wins on id collision, so
+pinned pricing for already-shipped models is never silently changed by a
+catalog edit.
 
-    REMOTE_CATALOG_URL = "https://catalase.dev/models/catalog.json"
-
-and bump MIN_CATALOG_SCHEMA_VERSION if the schema changed — no other code
-needs to change.
+Domain-ownership verification (the guard this file used to require before
+enabling the URL): catalase.dev is owned by the project and served from the
+Catalase-Website repo (verified 2026-11-27; site live at HTTP 200, runbook
+in docs/RELEASING.md). If the endpoint is unreachable or malformed, the
+fetch degrades to the baseline — a dead catalog never empties the picker.
+Bump MIN_CATALOG_SCHEMA_VERSION if the schema changed — no other code needs
+to change.
 """
 from __future__ import annotations
 
@@ -23,14 +29,10 @@ logger = logging.getLogger("catalase.ai-backend.model_catalog")
 
 # --- Configuration -----------------------------------------------------------
 
-# Set to a real URL to activate remote catalog fetching.
-#
-# DO NOT ENABLE until the domain in the URL is owned by the project AND the
-# endpoint has been verified to serve a valid catalog over HTTPS. This URL
-# feeds model entries that users can install, so a lapsed or squatted domain
-# would let a third party publish what Catalase offers. Leave as None until
-# both checks have been done and recorded (e.g. in docs/RELEASING.md).
-REMOTE_CATALOG_URL: str | None = None
+# Live remote catalog, served by the website repo (catalase-site/models/).
+# Update that JSON + bump its catalog_version to publish new models; no app
+# release needed. Set to None to pin every client to its bundled baseline.
+REMOTE_CATALOG_URL: str = "https://catalase.dev/models/catalog.json"
 
 # Cache location for remote fetch results (not used while URL is None).
 CACHE_PATH = Path.home() / ".catalase" / "model_catalog_cache.json"
@@ -132,10 +134,22 @@ def _merge(baseline: list[dict], remote: list[dict] | None) -> list[dict]:
 async def get_catalog(*, force_refresh: bool = False) -> list[dict]:
     """Return the merged model list (baseline plus remote if URL is set).
 
-    For 0.0.3-alpha this always returns the baseline because
-    REMOTE_CATALOG_URL is None. When the URL is set, remote models are
-    appended to the baseline on a 24h cache cycle."""
-    baseline = _load_baseline()
+    Remote models are appended to the baseline on a 24h cache cycle; a
+    failed or stale fetch degrades to the baseline alone, so the catalog is
+    never empty and never shrinks because of a network problem. An
+    unreadable baseline (broken bundle) degrades to an empty list — logged
+    loudly, never a 500, so the renderer keeps its seed rows and the picker
+    stays usable."""
+    try:
+        baseline = _load_baseline()
+    except (OSError, ValueError):
+        # Found live 2026-11-27: the packaged exe 500'd every
+        # /models/catalog call because the freeze never bundled
+        # data/model_catalog_baseline.json (fixed in build_ai_backend.py's
+        # --add-data). Logged, not swallowed: this is always a broken
+        # installer, never a user-side problem.
+        logger.exception("[model_catalog] baseline unreadable — serving an empty catalog (broken bundle?)")
+        return []
     if REMOTE_CATALOG_URL is None:
         return baseline
     remote: list[dict] | None = None

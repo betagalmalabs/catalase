@@ -1,4 +1,4 @@
-# Builds the Linux desktop installers (AppImage + .deb) inside a real Linux
+# Builds the Linux desktop installers (AppImage, .deb and .rpm) inside a real Linux
 # environment. electron-builder's AppImage target shells out to mksquashfs,
 # and the appimage tool package ships no Windows build of it — on Windows
 # electron-builder falls back to the macOS binary and dies with ENOENT. So
@@ -13,9 +13,10 @@
 # the layout below mirrors the real repo so that path resolves unchanged.
 FROM node:20-bookworm
 
-# electron-builder needs these to assemble .deb and AppImage payloads.
+# electron-builder needs these to assemble .deb, .rpm and AppImage payloads
+# (rpm provides rpmbuild, which the .rpm target shells out to).
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      fakeroot dpkg-dev file desktop-file-utils \
+      fakeroot dpkg-dev rpm file desktop-file-utils \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /repo/apps/desktop
@@ -39,4 +40,15 @@ COPY packages/ai-backend/dist-linux/ /repo/packages/ai-backend/dist-linux/
 RUN useradd -m builder && chown -R builder:builder /repo
 USER builder
 
-RUN npm run build:renderer && npx electron-builder --linux AppImage deb
+# --config is required: the file is electron-builder.config.js, which
+# electron-builder does NOT find on its own (it only auto-loads
+# electron-builder.{yml,json,js,...}). Without it the build silently falls
+# back to defaults: no ai-backend in resources, the wrong icon, no afterPack
+# check -- a package that installs but cannot start its backend.
+# The update gate URL for official builds; empty = a build with no update feed.
+ARG CATALASE_UPDATE_URL=
+ENV CATALASE_UPDATE_URL=$CATALASE_UPDATE_URL
+RUN npm run build:renderer && npx electron-builder --linux AppImage deb rpm --publish never --config electron-builder.config.js
+
+# Fail the image build if the backend did not make it into the package.
+RUN test -s dist/linux-unpacked/resources/ai-backend/ai-backend

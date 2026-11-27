@@ -21,7 +21,28 @@ function backendPath(context) {
   return path.join(appOutDir, 'resources', 'ai-backend', 'ai-backend');
 }
 
+// node-pty starts every terminal through a small helper program (spawn-helper). The npm
+// package ships it without the execute bit on some versions, and then every terminal fails
+// on macOS with "posix_spawnp failed". Make it executable, and fail the build if that cannot be done.
+function ensureSpawnHelperExecutable(context) {
+  if (context.electronPlatformName !== 'darwin') return;
+  const app = `${context.packager.appInfo.productFilename}.app`;
+  const prebuilds = path.join(context.appOutDir, app, 'Contents', 'Resources', 'app.asar.unpacked',
+    'node_modules', 'node-pty', 'prebuilds');
+  let found = 0;
+  for (const dir of fs.existsSync(prebuilds) ? fs.readdirSync(prebuilds) : []) {
+    const helper = path.join(prebuilds, dir, 'spawn-helper');
+    if (!fs.existsSync(helper)) continue;
+    fs.chmodSync(helper, 0o755);
+    found += 1;
+  }
+  if (!found) {
+    throw new Error(`node-pty's spawn-helper is missing from the package (${prebuilds}). Terminals would not start.`);
+  }
+}
+
 exports.default = async function verifyBackendBundled(context) {
+  ensureSpawnHelperExecutable(context);
   const target = backendPath(context);
   let size = 0;
   try { size = fs.statSync(target).size; } catch { /* missing */ }

@@ -4,9 +4,106 @@ Newest first. Each entry lists only what the project's release notes credit to t
 pre-1.0 and in alpha, so some entries are bug fixes rather than features. Version rules are in
 [release/VERSIONING.md](release/VERSIONING.md); known gaps are on [catalase.dev/limits.html](https://catalase.dev/limits.html).
 
+## 1.0.0-alpha.1 (2026-11-20)
+
+### Local models and model selection
+
+- **Ollama missing, stopped or empty no longer dead-ends the app.** A new
+  `GET /ollama/status` reports `not_installed`, `not_running`, `no_models` or
+  `ready`. The first-run wizard and a dismissible banner now offer the matching
+  fix: download Ollama, start it, or install one hardware-appropriate model
+  right there (with progress), or switch to a cloud API key.
+- **Oversized or failing model downloads now explain themselves.** Pulls are
+  preflighted for free disk and RAM before any download starts, a pull with no
+  progress for 2 minutes is stopped and reported, and Ollama errors (out of
+  memory, disk full, unknown model, daemon down or crashed) are translated into
+  plain advice in both the Marketplace/wizard and chat. A RAM-only refusal can
+  be overridden with `force=true`; a full disk cannot.
+- **llama.cpp can now run local models when Ollama is not running.** Settings >
+  Local inference backend has a new Auto / Ollama / llama.cpp choice. llama.cpp
+  runs the GGUF files Ollama has already downloaded (read straight from its
+  models folder, no daemon needed) using each model's own chat template. Auto
+  uses Ollama whenever it is running and falls back to llama.cpp only when it
+  is not and llama.cpp is set up; Ollama stays the default path. The model
+  picker and the first-run status reflect it. Inline completion still needs
+  Ollama.
+- **llama.cpp works without Ollama installed.** With llama.cpp set up and no
+  Ollama, Marketplace Install and the first-run banner download the model's
+  GGUF straight from the Ollama model registry into `~/.catalase/ollama-models`
+  (resumable, sha256-verified, same RAM/disk checks). Only Ollama-library
+  models work this way. Catalase never writes to or deletes from Ollama's own
+  models folder.
+- **llama.cpp finds models downloaded by other tools.** GGUFs in the Hugging Face
+  cache (`~/.cache/huggingface/hub`, `HF_HOME`) and llama.cpp's own cache
+  (`LLAMA_CACHE`) are listed as `hf.co/<org>/<repo>:<quant>` and run directly.
+  Vision projector files are skipped and split models count once.
+- **Hugging Face model names (`hf.co/...:quant`) are treated as local models.** They
+  contain slashes and were being sent to a cloud provider, which failed with a
+  generic error. Plan mode's plan now runs on llama.cpp too; agent tasks that
+  need tool calling now run on llama.cpp too: the tools are described in the
+  prompt and calls are read from the model's reply (best with Qwen-style coder
+  models). Agent turns use an 8,192-token context.
+- **llama.cpp worker can no longer freeze a chat.** Its error output was never read, so
+  a model that logged heavily filled the OS pipe and deadlocked the worker. It is now
+  drained, replies have timeouts (a stuck worker is stopped with a clear message), and
+  long replies are read whole. Verifying an interpreter that exits instantly no longer
+  fails with a raw "Connection lost".
+- **OpenRouter model selection fixed.** The fetched catalog was truncated to the
+  first 100 of 300+ models and its rows vanished whenever a key or account was
+  saved. The full catalog is now listed (alphabetical, searchable), rows survive
+  refreshes, and any model id can be added by hand from the picker, for
+  OpenRouter, Anthropic, OpenAI, Google (Gemini) or Z.ai / GLM.
+- **Marketplace blocks models that cannot fit in RAM.** Install is disabled
+  ("Not enough RAM") when the machine's total RAM is below the model's minimum,
+  and the backend refuses the install even if asked to force it.
+
+
+Current release. First 1.0.0 alpha. Windows installer; Linux AppImage, `.deb` and `.rpm`.
+
+### Changed
+- Version reset to 1.0.0-alpha.1 (display label 1.0.0-Alpha.1). The `.deb` now ships the AI backend and a full set of icon sizes.
+- Settings now opens with only "Stay updated" and "About" expanded and the other sections collapsed. Sections you open or close are remembered.
+
+### Fixed (found testing on Ubuntu 26.04)
+
+- **Known issue: slow AppImage start-up on Fedora 45 / COSMIC.** Window creation
+  took about 85 s because Electron's files are read through the AppImage's FUSE
+  mount; the same build run from an extracted copy was fine. The workaround is in
+  `docs/INSTALLING.md`. Linux releases now also include a native `.rpm` (Fedora, RHEL,
+  openSUSE), which installs unpacked on disk and avoids the problem; the AppImage stays
+  for every other distro. An AppImage built with the newer runtime can be tried with
+  `CATALASE_APPIMAGE_TOOLSET=1.0.3` (off by default; the toolset is beta).
+- **Linux builds ship Electron 45.5.0** (Windows stays on 45.0.0). The 45.x patch
+  releases include Linux and Wayland fixes, such as a crash creating a window on
+  Wayland when GTK cannot initialise. The version is set in
+  `apps/desktop/electron-builder.config.js` (`LINUX_ELECTRON_VERSION`), because one
+  lockfile can hold only one Electron.
+- **No more Electron deprecation warning for `safeStorage`.** API keys and the
+  update token are now encrypted and decrypted with the async `safeStorage`
+  methods (the sync ones are deprecated and will be removed). Existing key files
+  still read. Key saves now run one at a time so two quick saves cannot drop
+  each other's change.
+- **No more `could not chmod bundled binary: EPERM` on launch.** The `.deb`
+  installs the backend root-owned and already executable, so Catalase only calls
+  `chmod` when the file is not executable, and says what to do if that fails.
+- **A busy backend is no longer restarted as if it were hung.** If `/health`
+  stops answering but the backend (on Linux, including its child process) is
+  still using CPU, Catalase waits instead of killing it and losing the request
+  in flight; a backend that is silent and idle is still restarted after about a
+  minute, and one that is silent but spinning after about five. The restart log
+  line now says why the probe failed and includes the end of the backend's log.
+- **Restarting or quitting a stuck backend now ends its child process too.** The
+  Linux backend is a launcher plus a server process; only the launcher was
+  killed, leaving the server running.
+- **Catalase can no longer stay alive after you close it.** Quit now has a time
+  limit on shutdown work and forces the process out if it is still running a few
+  seconds after quitting, logging which resources were still open.
+- **Clearer message when the bundled backend cannot be made executable on a read-only AppImage.** It now says the AppImage must be rebuilt instead of suggesting `sudo chmod`.
+- **Start-up timing is logged** (`[startup] ... at N ms` for each stage, `[ai-backend] port check took N ms`, `[ai-backend] spawned N ms after app start`, and a note when the main process is unresponsive for over 2 s in the first 3 minutes), so a slow launch shows where the time went.
+
 ## 0.0.6-alpha.2 (2026-11-14)
 
-Current release. Supersedes 0.0.1 through 0.0.6-alpha. Windows installer; Linux AppImage and `.deb`.
+Supersedes 0.0.1 through 0.0.6-alpha. Windows installer; Linux AppImage and `.deb`.
 
 ### Added
 - **Release channels.** Updates follow the channel the build came from (alpha, beta or stable).

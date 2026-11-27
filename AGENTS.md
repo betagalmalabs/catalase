@@ -8,10 +8,10 @@ Keep the repo on a path with no spaces (Windows native toolchains break otherwis
 - Renderer build: `npm run build:renderer` (smoke tests run against `renderer/dist/`, not source; rebuild after any `renderer/src` or `renderer/index.html` edit)
 - Backend setup: `cd packages/ai-backend && python -m venv .venv && .venv/Scripts/pip install -r requirements.txt`
 - Backend run: `.venv/Scripts/python main.py` (ws://localhost:7432)
-- Backend tests: `.venv/Scripts/python -m pytest -q` (~434 tests)
+- Backend tests: `.venv/Scripts/python -m pytest -q` (~830 tests)
 - Desktop smoke: `cd apps/desktop && CI=true npm run test:smoke` (needs backend on 127.0.0.1:7432 and Ollama with `qwen2.5-coder:1.5b`)
-- Other desktop checks: `npm run test:unit`, `test:main`, `test:regressions`, `check:version`, `check:contrast`
-- Area sweeps: `node scripts/sweep-<Area>-<scenario>.js` in `apps/desktop/scripts/`
+- Other desktop checks: `npm run test:unit`, `test:main`, `check:version`, `check:contrast`
+- Area sweeps (`sweep-<Area>-<scenario>.js`) and the `_verify_*` scripts were archived out of `apps/desktop/scripts/` before 1.0.0-alpha.1; they remain in git history. End-to-end coverage now comes from the black-box Playwright suite run by the release workflow (see `docs/RELEASING.md`).
 - Installers: `npm run dist:win`; Linux must be built in Docker (see CONTRIBUTING.md). Do not bump the `python:3.12-bookworm` base image.
 - If launching Electron directly, unset `ELECTRON_RUN_AS_NODE` first.
 

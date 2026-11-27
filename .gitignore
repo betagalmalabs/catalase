@@ -25,8 +25,9 @@ apps/desktop/scripts/_fixtures/
 Thumbs.db
 
 # Session debug/one-off artifacts -- not useful to other contributors, not
-# part of the maintained regression suite (unlike sweep-*.js/_verify_*.js,
-# which ARE committed). Added 2026-10-14 during the first push to a remote.
+# part of the maintained regression suite. Added 2026-10-14 during the first
+# push to a remote. (sweep-*.js and _verify_*.js were committed until they were
+# moved to /archive/ before 1.0.0-alpha.1; /archive/ is local-only.)
 apps/desktop/scripts/_probe_*.js
 apps/desktop/scripts/_repro_*.js
 apps/desktop/scripts/_debug_*.js
@@ -58,10 +59,14 @@ release/FEATURE_SUMMARY_0.0.6-alpha.2.md
 release/public-exclude.txt
 release/publish-public.sh
 release/CI-APPROACH.md
+release/GATED-DISTRIBUTION.md
 release/out/
 release/wsl-prep-linux.sh
-release/linux-docker-build.sh
+release/build-release.sh
 release/wsl-prep.ps1
+release/build-release.ps1
+# stale pre-rename copies (safe to delete)
+release/linux-docker-build.sh
 release/wsl-build-linux.ps1
 
 # Credential and signing-key files. release/public-exclude.txt relies on these

@@ -5,6 +5,7 @@
 // written straight to the main process's safeStorage-backed store and only
 // re-enters memory momentarily to attach to an outgoing chat/test request.
 import { startActivity } from './activityLog.js';
+import { backendChoiceView } from './ollamaSetupLogic.js';
 import { OLLAMA_MODELS_CHANGED_EVENT, CODING_PLANS_CHANGED_EVENT, createTaskModelSelector } from './modelSelector.js';
 
 const TASK_ROUTING_TYPES = [
@@ -29,6 +30,12 @@ const PROVIDER_LABELS = {
   zhipu: 'Zhipu AI (GLM-4) — pay-as-you-go',
   zhipu_coding_plan: 'Zhipu AI (GLM-4) — Coding Plan',
   openrouter: 'OpenRouter',
+  // litellm routes both natively (groq/<model>, xai/<model>) — no api_base
+  // override needed (see litellm_adapter.py PROVIDER_PREFIXES). Their model
+  // rows come from live discovery (provider's own /models endpoint) once a
+  // key is saved, so nothing has to be hardcoded per model here.
+  groq: 'Groq',
+  xai: 'xAI (Grok)',
 };
 
 // Explanatory subtext for any provider slot that's easy to confuse with a
@@ -168,15 +175,27 @@ export function createSettingsPanel(container, { onEditorPrefsChanged, onPrivacy
   }
 
   // ---- Collapsible sections --------------------------------------------
-  const COLLAPSED_STORAGE_KEY = 'catalase.settingsCollapsed.v1';
-  function loadCollapsed() {
-    try { return new Set(JSON.parse(localStorage.getItem(COLLAPSED_STORAGE_KEY) || '[]')); } catch { return new Set(); }
+  // Which sections are OPEN. Stored (rather than which are closed) so that a
+  // section added later starts collapsed, and the default view stays short:
+  // only "Stay updated" and "About" are open until the user opens others.
+  // v2 key: the old v1 key stored the collapsed set, so it is ignored.
+  const EXPANDED_STORAGE_KEY = 'catalase.settingsExpanded.v2';
+  const DEFAULT_EXPANDED = ['Stay updated', 'About'];
+  function loadExpanded() {
+    try {
+      const raw = localStorage.getItem(EXPANDED_STORAGE_KEY);
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return new Set(parsed);
+      }
+    } catch { /* storage unavailable or corrupt: use defaults */ }
+    return new Set(DEFAULT_EXPANDED);
   }
-  function saveCollapsed(set) {
-    try { localStorage.setItem(COLLAPSED_STORAGE_KEY, JSON.stringify([...set])); } catch { /* best effort */ }
+  function saveExpanded(set) {
+    try { localStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify([...set])); } catch { /* best effort */ }
   }
   (function makeSectionsCollapsible() {
-    const collapsed = loadCollapsed();
+    const expanded = loadExpanded();
     // The first header is the panel title bar (with the close button).
     const headers = [...panelEl.querySelectorAll(':scope > .settings-header')].slice(1);
     for (const header of headers) {
@@ -198,12 +217,12 @@ export function createSettingsPanel(container, { onEditorPrefsChanged, onPrivacy
       header.classList.add('settings-header-collapsible');
       header.setAttribute('role', 'button');
       header.tabIndex = 0;
-      apply(collapsed.has(title));
+      apply(!expanded.has(title));
       const toggle = () => {
         const nowCollapsed = !content.hidden;
         apply(nowCollapsed);
-        if (nowCollapsed) collapsed.add(title); else collapsed.delete(title);
-        saveCollapsed(collapsed);
+        if (nowCollapsed) expanded.delete(title); else expanded.add(title);
+        saveExpanded(expanded);
       };
       header.addEventListener('click', toggle);
       header.addEventListener('keydown', (e) => {
@@ -489,6 +508,45 @@ export function createSettingsPanel(container, { onEditorPrefsChanged, onPrivacy
     await paintInferenceBackend(fresh, { force });
   }
 
+  // Auto / Ollama / llama.cpp choice, shown above the llama.cpp setup rows in
+  // every state (dev-mode and packaged).
+  function backendChoiceHtml(status) {
+    const view = backendChoiceView(status);
+    return `
+      <div class="settings-row prefs-row">
+        <div class="settings-row-label">Backend for local models</div>
+        <select id="inference-backend-pref">
+          ${view.options.map((o) => `<option value="${o.id}"${o.id === view.pref ? ' selected' : ''}>${o.label}</option>`).join('')}
+        </select>
+      </div>
+      <div class="settings-row-status ${view.warn ? 'llamacpp-status-warn' : ''}" id="inference-backend-note">${view.note}</div>
+      <div class="settings-row-status">${view.models}</div>
+      <div class="settings-row-status" id="inference-backend-pref-status"></div>`;
+  }
+
+  function wireBackendChoice() {
+    const select = inferenceBackendBodyEl.querySelector('#inference-backend-pref');
+    const statusEl = inferenceBackendBodyEl.querySelector('#inference-backend-pref-status');
+    if (!select) return;
+    select.addEventListener('change', async () => {
+      statusEl.textContent = 'saving…';
+      try {
+        const res = await fetch('http://127.0.0.1:7432/system/inference-backend/preference', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ preference: select.value }),
+        });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `HTTP ${res.status}`);
+        // Model lists and the first-run banner depend on the backend, so
+        // refresh them along with this panel.
+        window.dispatchEvent(new Event(OLLAMA_MODELS_CHANGED_EVENT));
+        await renderInferenceBackend({ force: true });
+      } catch (err) {
+        statusEl.textContent = `could not save: ${err.message}`;
+      }
+    });
+  }
+
   async function paintInferenceBackend(status, { force }) {
     const signature = JSON.stringify(status);
     if (!force) {
@@ -513,9 +571,11 @@ export function createSettingsPanel(container, { onEditorPrefsChanged, onPrivacy
       // Dev-mode case: llama-cpp-python is importable directly in this
       // backend process (running from source with a real interpreter).
       inferenceBackendBodyEl.innerHTML = `
+        ${backendChoiceHtml(status)}
         <div class="settings-row-status">${hwLine}</div>
         <div class="settings-row-status">${recommendLine}</div>
       `;
+      wireBackendChoice();
       return;
     }
 
@@ -538,6 +598,7 @@ export function createSettingsPanel(container, { onEditorPrefsChanged, onPrivacy
     // letting larger models fit on modest hardware than Ollama's own
     // defaults would allow.
     inferenceBackendBodyEl.innerHTML = `
+      ${backendChoiceHtml(status)}
       <div class="settings-row-status">${hwLine}</div>
       <div class="settings-row-status">${recommendLine}</div>
       <div class="settings-row-status llamacpp-why">Why llama.cpp? Ollama already runs local models out of the box — llama.cpp is for when you need more control: picking exactly how much of a model sits on your GPU vs. CPU, and running quantized model files at a smaller size than Ollama's own defaults, so a bigger model can still fit on your hardware.</div>
@@ -564,6 +625,7 @@ export function createSettingsPanel(container, { onEditorPrefsChanged, onPrivacy
       <div class="settings-row-status" id="llamacpp-interpreter-candidates"></div>
     `;
 
+    wireBackendChoice();
     const input = inferenceBackendBodyEl.querySelector('#llamacpp-interpreter-input');
     const saveBtn = inferenceBackendBodyEl.querySelector('#llamacpp-interpreter-save-btn');
     const clearBtn = inferenceBackendBodyEl.querySelector('#llamacpp-interpreter-clear-btn');
@@ -590,8 +652,12 @@ export function createSettingsPanel(container, { onEditorPrefsChanged, onPrivacy
         });
         const result = await res.json();
         if (result.ok) {
-          setStatus(statusEl, 'verified — llama.cpp is now usable via this interpreter', 'ok');
+          // A folder (e.g. pip's site-packages "Location") is resolved to the python.exe that owns it.
+          if (result.interpreter_path) input.value = result.interpreter_path;
           await renderInferenceBackend({ force: true });
+          // The repaint above replaced this row, so write the message into the new one.
+          const freshStatusEl = inferenceBackendBodyEl.querySelector('#llamacpp-interpreter-status');
+          if (freshStatusEl) setStatus(freshStatusEl, `verified — llama.cpp is now usable via this interpreter${result.note ? `. ${result.note}` : ''}`, 'ok');
         } else {
           setStatus(statusEl, `verification failed: ${result.error || 'unknown error'}`, 'error');
         }
@@ -1562,12 +1628,34 @@ export function createSettingsPanel(container, { onEditorPrefsChanged, onPrivacy
           : `Catalase ${state.version || ''} is ready. Restart to install it.`,
       error: state.message,
       unsupported: state.message,
+      'needs-activation': state.message,
     }[state.status] || '';
     statusEl.textContent = text;
     btn.textContent = state.status === 'downloaded' ? 'Restart to update' : 'Check for updates';
     btn.disabled = state.status === 'checking' || state.status === 'downloading' || state.status === 'unsupported' || state.installing === true;
   }
   window.catalase?.updater?.onState?.(renderUpdateState);
+
+  // Activation row: official builds need a free registration to receive updates (main/updateAuth.js).
+  function renderAuthStatus(s) {
+    const row = container.querySelector('#update-auth-row');
+    const statusEl = container.querySelector('#update-auth-status');
+    const btn = container.querySelector('#update-auth-btn');
+    if (!row || !statusEl || !btn || !s) return;
+    row.style.display = statusEl.style.display = s.gated ? '' : 'none'; // a build from source has no update server
+    btn.dataset.state = s.state;
+    if (s.state === 'active') {
+      statusEl.textContent = `Updates are activated${s.email ? ` for ${s.email}` : ''}.`;
+      btn.textContent = 'Deactivate';
+    } else if (s.state === 'pending') {
+      statusEl.textContent = `Approve this code in your browser: ${s.userCode || ''}. Waiting…`;
+      btn.textContent = 'Cancel';
+    } else {
+      statusEl.textContent = s.message || 'Updates are not activated. Registration is free.';
+      btn.textContent = 'Activate updates';
+    }
+  }
+  window.catalase?.updateAuth?.onStatus?.(renderAuthStatus);
 
   async function renderAbout() {
     const aboutBodyEl = container.querySelector('#about-body');
@@ -1589,6 +1677,11 @@ export function createSettingsPanel(container, { onEditorPrefsChanged, onPrivacy
         <button type="button" id="update-action-btn" class="settings-save-btn">Check for updates</button>
       </div>
       <div class="settings-row-status" id="update-status" role="status" aria-live="polite"></div>
+      <div class="settings-row prefs-row" id="update-auth-row" hidden>
+        <div class="settings-row-label">Update access</div>
+        <button type="button" id="update-auth-btn" class="settings-save-btn">Activate updates</button>
+      </div>
+      <div class="settings-row-status" id="update-auth-status" role="status" aria-live="polite" hidden></div>
       <div class="settings-row prefs-row">
         <div class="settings-row-label">Check automatically</div>
         <input type="checkbox" id="pref-auto-update" />
@@ -1640,6 +1733,19 @@ export function createSettingsPanel(container, { onEditorPrefsChanged, onPrivacy
         renderUpdateState(latestUpdateState);
       } else await window.catalase.updater.check();
     });
+    const authBtn = aboutBodyEl.querySelector('#update-auth-btn');
+    authBtn.addEventListener('click', async () => {
+      const api = window.catalase.updateAuth;
+      const state = authBtn.dataset.state;
+      authBtn.disabled = true;
+      try {
+        renderAuthStatus(state === 'active' ? await api.deactivate() : state === 'pending' ? await api.cancel() : await api.activate());
+      } catch (err) {
+        window.__catalaseShowToast?.({ message: `Could not change update activation: ${err?.message || err}`, level: 'error' });
+      }
+      authBtn.disabled = false;
+    });
+    try { renderAuthStatus(await window.catalase.updateAuth.getStatus()); } catch { /* older preload: leave the row hidden */ }
     try { renderUpdateState(await window.catalase.updater.getState()); } catch { /* updater unavailable (older preload) -- leave the row idle */ }
   }
 

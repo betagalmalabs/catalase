@@ -1,4 +1,6 @@
 // Catalase — Electron main process.
+// How long Chromium took to hand control to this file (process start -> here).
+const mainEnteredMs = Math.round(process.uptime() * 1000);
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -22,7 +24,9 @@ const { registerHttpRelayHandlers } = require('./httpRelay.js');
 const previewServer = require('./previewServer.js');
 const { getBackendToken } = require('./backendToken.js');
 const updater = require('./updater.js');
+const updateAuth = require('./updateAuth.js');
 const pkg = require('../package.json');
+console.log(`[startup] main.js entered at ${mainEnteredMs} ms; its modules were loaded by ${Math.round(process.uptime() * 1000)} ms`);
 
 registerTerminalHandlers();
 registerCliLoginHandlers();
@@ -137,17 +141,56 @@ const teardown = createTeardown({
 });
 const performTeardown = () => teardown.perform();
 const recoverFromFailedInstall = () => teardown.recover();
-// The quit is real (the installer is taking over), so the updater's
-// "install never started" watchdog must not fire during shutdown.
-app.on('will-quit', () => updater.markQuitting());
+// Quit safety nets. Every teardown step is individually bounded, so a quit
+// should always finish, but on Ubuntu 26.04 the app was seen staying alive
+// after its window closed and the backend had stopped, until Ctrl+C in the
+// terminal. Two limits make that impossible whatever the cause:
+//   * teardown may take at most QUIT_TEARDOWN_CEILING_MS (the longest honest
+//     run is ~12 s: the snapshot grace period plus the backend's stop waits);
+//   * once the real quit has begun, the process is forced out after
+//     QUIT_FORCE_EXIT_MS if it is still here. Teardown has finished (or hit its
+//     ceiling) by then, so nothing is left worth waiting for.
+// The force-exit logs which resources were still open, so a stall that does
+// happen names its own cause.
+const QUIT_TEARDOWN_CEILING_MS = 20000;
+const QUIT_FORCE_EXIT_MS = 5000;
+let quitCeilingHit = false;
+let forceExitArmed = false;
+function armForceExit(after) {
+  if (forceExitArmed) return;
+  forceExitArmed = true;
+  setTimeout(() => {
+    let open = 'unknown';
+    try { open = process.getActiveResourcesInfo().join(', '); } catch { /* older Node */ }
+    console.error(`[quit] still running ${QUIT_FORCE_EXIT_MS} ms after ${after}; forcing exit. Open resources: ${open}`);
+    app.exit(0);
+  }, QUIT_FORCE_EXIT_MS);
+}
+app.on('will-quit', () => {
+  // The quit is real (the installer is taking over), so the updater's
+  // "install never started" watchdog must not fire during shutdown.
+  updater.markQuitting();
+  armForceExit('will-quit');
+});
 app.on('before-quit', (event) => {
   // A quit is under way either way: with the teardown still running it just
   // finishes first. Marked here so the install watchdog waits it out (bounded
   // by its extensions) instead of reporting a failed install; see updater.js.
   updater.markQuitBegun();
-  if (teardown.complete) return;
+  if (teardown.complete || quitCeilingHit) return;
   event.preventDefault();
-  performTeardown().then(() => app.quit());
+  let ceilingTimer;
+  const ceiling = new Promise((resolve) => {
+    ceilingTimer = setTimeout(() => {
+      quitCeilingHit = true;
+      console.error(`[quit] teardown still running after ${QUIT_TEARDOWN_CEILING_MS} ms; quitting anyway`);
+      resolve();
+    }, QUIT_TEARDOWN_CEILING_MS);
+  });
+  Promise.race([performTeardown(), ceiling]).then(() => {
+    clearTimeout(ceilingTimer);
+    app.quit();
+  });
 });
 
 // Pop-out for the in-app Browser preview tab (sandboxed iframe -- no real
@@ -235,6 +278,15 @@ ipcMain.handle('app:getInfo', () => {
 ipcMain.handle('updater:getState', () => updater.getState());
 ipcMain.handle('updater:check', () => updater.checkForUpdates());
 ipcMain.handle('updater:install', () => updater.installUpdate());
+// Activation for official updates (main/updateAuth.js).
+ipcMain.handle('updateAuth:getStatus', () => updateAuth.getStatus());
+ipcMain.handle('updateAuth:activate', () => updateAuth.activate());
+ipcMain.handle('updateAuth:cancel', () => updateAuth.cancel());
+ipcMain.handle('updateAuth:deactivate', async () => {
+  const status = await updateAuth.deactivate();
+  updater.checkForUpdates(); // shows the "activate" state straight away
+  return status;
+});
 
 ipcMain.handle('workspace:pickParentDir', async () => {
   // A separate, model-only dialog (not pickWorkspaceFolder) -- New Project
@@ -393,9 +445,9 @@ ipcMain.handle('preferences:setSection', (_event, { section, values }) => {
 
 ipcMain.handle('settings:listKeys', () => settingsStore.listKeys());
 
-ipcMain.handle('settings:setKey', (_event, { provider, value, replaceUnreadable }) => {
+ipcMain.handle('settings:setKey', async (_event, { provider, value, replaceUnreadable }) => {
   try {
-    return { ok: true, result: settingsStore.setKey(provider, value, { replaceUnreadable: replaceUnreadable === true }) };
+    return { ok: true, result: await settingsStore.setKey(provider, value, { replaceUnreadable: replaceUnreadable === true }) };
   } catch (err) {
     const code = err.code === settingsStore.KEYRING_UNAVAILABLE ? err.code : 'KEY_STORE_ERROR';
     return { ok: false, error: { code, message: err.message } };
@@ -407,26 +459,26 @@ ipcMain.handle('settings:setKey', (_event, { provider, value, replaceUnreadable 
 // the provider's first account via settingsStore's shims.
 ipcMain.handle('settings:listKeyAccounts', () => settingsStore.listKeyAccounts());
 
-ipcMain.handle('settings:setKeyAccount', (_event, { provider, id, name, key, replaceUnreadable }) => {
+ipcMain.handle('settings:setKeyAccount', async (_event, { provider, id, name, key, replaceUnreadable }) => {
   try {
-    return { ok: true, result: settingsStore.setKeyAccount(provider, { id, name, key }, { replaceUnreadable: replaceUnreadable === true }) };
+    return { ok: true, result: await settingsStore.setKeyAccount(provider, { id, name, key }, { replaceUnreadable: replaceUnreadable === true }) };
   } catch (err) {
     const code = err.code === settingsStore.KEYRING_UNAVAILABLE ? err.code : 'KEY_STORE_ERROR';
     return { ok: false, error: { code, message: err.message } };
   }
 });
 
-ipcMain.handle('settings:deleteKeyAccount', (_event, { provider, id }) => {
+ipcMain.handle('settings:deleteKeyAccount', async (_event, { provider, id }) => {
   try {
-    return { ok: true, result: settingsStore.deleteKeyAccount(provider, id) };
+    return { ok: true, result: await settingsStore.deleteKeyAccount(provider, id) };
   } catch (err) {
     return { ok: false, error: { code: 'KEY_STORE_ERROR', message: err.message } };
   }
 });
 
-ipcMain.handle('settings:renameKeyAccount', (_event, { provider, id, name }) => {
+ipcMain.handle('settings:renameKeyAccount', async (_event, { provider, id, name }) => {
   try {
-    return { ok: true, result: settingsStore.renameKeyAccount(provider, id, name) };
+    return { ok: true, result: await settingsStore.renameKeyAccount(provider, id, name) };
   } catch (err) {
     return { ok: false, error: { code: 'KEY_STORE_ERROR', message: err.message } };
   }
@@ -440,7 +492,7 @@ ipcMain.handle('settings:getKeyForRequest', (_event, { provider, accountId }) =>
 ipcMain.handle('settings:testKey', async (_event, { provider, accountId, key: inlineKey }) => {
   // inlineKey lets the UI test an unsaved key during add/edit. accountId
   // tests a saved one. Neither provided -> fall back to first account.
-  const key = inlineKey || settingsStore.getKeyAccount(provider, accountId);
+  const key = inlineKey || await settingsStore.getKeyAccount(provider, accountId);
   if (!key) {
     return { ok: false, error: { code: 'NO_KEY', message: 'No key stored for this provider.', hint: 'Add a key first, then test it.' } };
   }
@@ -461,6 +513,41 @@ ipcMain.handle('settings:testKey', async (_event, { provider, accountId, key: in
       error: {
         code: 'BACKEND_UNREACHABLE',
         message: 'Could not reach the ai-backend to test this key.',
+        hint: 'Make sure the ai-backend process is running on port 7432.',
+      },
+    };
+  }
+});
+
+// Live model discovery: asks the ai-backend to list what this saved key can
+// actually use, from the provider's own GET /models endpoint. Drives the
+// Model dropdown's live rows so the picker tracks what the provider serves
+// (e.g. new GLM ids) instead of a hardcoded list frozen at release time.
+// Same key-handling posture as settings:testKey above: the raw key is read
+// from safeStorage here in the main process and only ever sent to the local
+// backend, never back to the renderer.
+ipcMain.handle('settings:discoverModels', async (_event, { provider, accountId }) => {
+  const key = await settingsStore.getKeyAccount(provider, accountId);
+  if (!key) {
+    return { ok: false, error: { code: 'NO_KEY', message: 'No key stored for this provider.', hint: 'Add a key first, then test it.' } };
+  }
+  try {
+    const res = await fetch('http://127.0.0.1:7432/providers/models', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Catalase-Token': getBackendToken() || '' },
+      body: JSON.stringify({ provider, key }),
+    });
+    const body = await res.json();
+    if (!res.ok || body.error) {
+      return { ok: false, error: body.error || { code: 'DISCOVERY_FAILED', message: 'Model discovery failed.' } };
+    }
+    return { ok: true, models: body.models || [] };
+  } catch (err) {
+    return {
+      ok: false,
+      error: {
+        code: 'BACKEND_UNREACHABLE',
+        message: 'Could not reach the ai-backend to discover models.',
         hint: 'Make sure the ai-backend process is running on port 7432.',
       },
     };
@@ -564,7 +651,7 @@ function createWindow() {
     // ships (the other themes' actual intent is closer to this dark
     // default than to Electron's white one regardless).
     backgroundColor: '#0d0d0d',
-    icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    icon: app.isPackaged ? path.join(process.resourcesPath, 'icon.png') : path.join(__dirname, '..', 'build', 'icon.png'),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -802,6 +889,23 @@ function openWorkspaceFromArgvOrLastSession() {
 }
 
 app.whenReady().then(async () => {
+  const sinceStart = () => `${Math.round(process.uptime() * 1000)} ms`;
+  console.log(`[startup] app ready after ${sinceStart()}`);
+  // A slow launch on one Linux desktop was traced to ~43 s between "app ready"
+  // and the backend starting, with no code between them that should take that
+  // long. If the main process is stuck (a blocking system call, a desktop
+  // service that never answers), say so with the time, for the first 3 minutes.
+  {
+    let last = Date.now();
+    const watch = setInterval(() => {
+      const now = Date.now();
+      const stalled = now - last - 1000;
+      last = now;
+      if (stalled > 2000) console.log(`[startup] main process was unresponsive for ~${Math.round(stalled)} ms (now ${sinceStart()} after start)`);
+      if (process.uptime() > 180) clearInterval(watch);
+    }, 1000);
+    watch.unref();
+  }
   // Stamps app/OS/version context into the log first, so any error
   // recorded afterwards is self-describing when a user sends the file.
   logSessionHeader();
@@ -851,8 +955,15 @@ app.whenReady().then(async () => {
   startBundledBackend().catch((err) => {
     appendError({ source: 'main', kind: 'BACKEND_START_FAILED', message: err.message, detail: err.stack });
   });
+  console.log(`[startup] creating window at ${sinceStart()}`);
   createWindow();
+  console.log(`[startup] window created at ${sinceStart()}`);
   openWorkspaceFromArgvOrLastSession();
+  console.log(`[startup] workspace restored at ${sinceStart()}`);
+  updateAuth.init({
+    onStatus: (s) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('updateAuth:status', s); },
+    onActivate: () => updater.checkForUpdates(),
+  });
   updater.init({
     onState: (state) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('updater:state', state);
@@ -860,6 +971,7 @@ app.whenReady().then(async () => {
     prepare: () => performTeardown(),
     recover: () => recoverFromFailedInstall(),
   });
+  console.log(`[startup] updater started at ${sinceStart()}`);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

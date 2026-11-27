@@ -1,115 +1,88 @@
 # Catalase — Release Folder
 
-## Current release: 0.0.6-alpha.2
+## Current release: 1.0.0-alpha.6
 
-**Released:** 2026-11-14  
+**Released:** 2026-11-27  
 **Channel:** alpha (feed `alpha.yml`) — see `VERSIONING.md`  
-**Installer:** `Catalase-Setup-0.0.6-alpha.2.exe` (512 MB, Windows x64)  
-**SHA-256:** `194f3518e4f0c5cd543d6f9d022ae98ec170317826e08549cab7195f32c69aa5`
+**Installer:** `Catalase-Setup-1.0.0-alpha.6.exe` (~246 MB, Windows x64)  
+**SHA-256:** `489f8916797764dce595c625edf9c9c5b5ebe5adcd60afee63924349b39d31ad`
 
-Installers are attached to the [GitHub release](https://github.com/betagalmalabs/catalase/releases); they are not stored in this folder.
+A fresh copy of the Windows installer is kept in this folder alongside the checksums;
+registered users also download it from the gate ([gate.catalase.dev](https://gate.catalase.dev)).
 
 ---
 
 ## Install
 
-1. Download `Catalase-Setup-0.0.6-alpha.2.exe` from the GitHub release
+1. Download `Catalase-Setup-1.0.0-alpha.6.exe`
 2. Verify the checksum against `SHA256SUMS.txt`
 3. Run the installer — it places Catalase in `%LOCALAPPDATA%\Programs\Catalase`
 4. On first launch, Ollama must be running (`ollama serve`) with at least one model pulled
 
 Verify SHA-256 (PowerShell):
 ```powershell
-(Get-FileHash "Catalase-Setup-0.0.6-alpha.2.exe" -Algorithm SHA256).Hash
+(Get-FileHash "Catalase-Setup-1.0.0-alpha.6.exe" -Algorithm SHA256).Hash
 ```
 
 ---
 
 ## What's in this release
 
-### New in 0.0.6-alpha.2
+See [`RELEASE_NOTES_1.0.0-alpha.6.md`](RELEASE_NOTES_1.0.0-alpha.6.md) and
+[`FEATURE_SUMMARY_1.0.0-alpha.6.md`](FEATURE_SUMMARY_1.0.0-alpha.6.md) for the full
+detail. Headlines:
 
-**Release channels**  
-Updates follow the channel the build came from — alpha, beta or stable.
-**Settings → About → Release channel** overrides it. Downgrades are never installed.
+**Fixed: the renderer discarded the catalog response (the last RCA layer)**
 
-**Strict versioning**  
-`MAJOR.MINOR.PATCH[-CHANNEL.N][+BUILD]`, enforced by `check-version-sync.js`. Any
-rebuild bumps the counter, so a rebuilt version is never invisible to the updater
-again — which is exactly what happened with the same-version 0.0.6-alpha rebuild.
+`fetchModelCatalog()` returned httpRelay's raw response wrapper instead of its `.json`
+body, so the pickers read `data.models` off `{ ok, status, json }` — always undefined —
+and kept the five-entry placeholder seed **on every build**, even while the backend
+answered 200 with all 30 models. This is why the full Claude list (Sonnet 4.6, Haiku
+4.5, Opus 4.7, Sonnet/Opus/Haiku 5.x, Fable 5.x) never appeared in the picker despite
+being present in the backend, the bundled baseline and the hosted catalase.dev catalog.
+With this fix the Cloud (API Key) group shows the complete curated catalog.
 
-**Help → Documentation**  
-Opens the user guide at catalase.dev/docs.html. The app previously had no link to
-the docs anywhere.
+**Also new**
 
-**Plan-button state fixes**  
-An unexecuted plan is no longer retired by an unrelated turn, and a successful run
-no longer leaves the button stuck at "Executing plan…".
+- **Icon legend** in the picker: "🔒 needs an API key in Settings · ⚡ needs separate
+  credits" appears whenever such rows exist — the row icons previously had no visible
+  meaning anywhere (user-reported).
+- **Sweep hardening**: `sweep-ModelCatalog.js` T18 asserts the picker's Cloud (API Key)
+  group actually populates in the DOM — the UI-level check whose absence let the last
+  two bugs ship. T18 verified for this build: **30 rows live, seed is 5**.
 
-### Bug fixes carried from 0.0.6-alpha
+**Carried from alpha.5**
 
-**"Execute plan" silent no-op**  
-Clicking **Execute plan** did nothing at all — no send, no message, button
-unchanged — whenever the backend socket was closed, no folder was open, or the
-plan card had been rebuilt from restored history. The button now says why it
-cannot run and re-arms after 4 seconds, and a finished turn retires leftover
-plan buttons so the same plan cannot be executed twice.
-
-**`done` event null-safety crash (critical)**  
-When a backend turn ended due to an unhandled exception, the renderer threw
-`TypeError: Cannot read properties of undefined (reading 'toFixed')` and left
-the UI stuck with a live spinner. Both call sites in `chatPanel.js` now guard
-`data.total_cost` with `?? 0` and `model`/`tier` with `|| '?'`, so a bare
-`done` event processes cleanly and resets the UI to idle.
-
-**Backend version sync**  
-`BACKEND_VERSION` in `main.py` was stale at `0.0.2-alpha`, causing a stale-
-version warning and an unnecessary backend restart on every packaged launch.
-Now kept in sync and enforced by `check-version-sync.js`.
-
-### Full feature set
-
-All features from prior alpha releases are present and regression-tested:
-
-| Feature | Description |
-|---|---|
-| AI chat (plain & agent) | Local Ollama models; Work profile routes to Work sandbox |
-| Context injection | Enter while busy injects context mid-turn — no Inject/Queue buttons |
-| Stop button | Surgical `cancel_turn`, not a socket close |
-| Long-path fallback | Agent turns no longer crash on Windows `WinError 206` (paths > 260 chars) |
-| Marketplace install guard | Extension install completes only on `status:"success"` from stream |
-| Claude Code CLI account management | Inline sign-in flow; tombstone-on-lock for locked profiles |
-| Model selector | Per-session model picker with Work-profile routing |
-| Settings panel | Model management, profile switching, appearance |
+Packaged backend serves the catalog (freeze now bundles the baseline); live
+per-provider discovery (Zhipu, Z.ai Coding Plan, Groq, xAI) with safeStorage-respecting
+key handling; hosted catalog at `catalase.dev/models/catalog.json` (24h ETag cache,
+baseline wins collisions); chat/task picker catalog recovery.
 
 ---
 
-## Test results
-
-Re-run against the 0.0.6-alpha.2 source:
+## Test results (this build)
 
 | Suite | Result |
 |---|---|
-| `test-main-process.js` | **81 passed, 0 failed** |
-| `playwright-0-0-6-alpha-regression.js` | **5/5 PASS** |
-| `playwright-0-0-5-1-runtime-health.js` | **HEALTH OK** — 0 console errors, 0 page errors |
-| `check-version-sync.js` | **OK**: 0.0.6-alpha.2 (label 0.0.06-Alpha.2) |
-
-These suites passed on the earlier 0.0.6-alpha build and were not re-run for alpha.2:
-`playwright-0-0-5-1-inject-and-stop.js` (3/3), `playwright-0-0-5-1-agent-inject.js` (2/2),
-`playwright-0-0-5-1-work-profile-and-inject-layout.js` (14/14, 5 deferred).
-
-No automated test covers the Execute-plan reason codes or the Help → Documentation item;
-both were verified manually.
+| Backend `pytest` | **849 passed, 0 skipped** |
+| Backend `ruff check` | **clean** (full repo) |
+| `test-main-process.js` | **88 passed** |
+| `test-prompt-detector.js` (`test:unit`) | **21 passed** |
+| `sweep-ModelCatalog.js` | **T18 PASS: 30 rows in the live picker DOM** (plus T1–T16; sweep re-run skipped its dev-mode preflight on a second invocation — first run is the recorded evidence) |
+| `check-version-sync.js` | **OK**: 1.0.0-alpha.6 |
+| `check-contrast.js` | **OK** (includes the new legend style) |
+| Post-freeze smoke | **carried over**: the frozen backend exe is byte-identical to alpha.5's smoke-tested build (no backend change in this release) |
 
 ---
 
 ## Known limitations
 
-- Windows only (Linux/macOS builds available from source)
-- Requires Ollama running locally — no cloud model support in this release
+- Windows installer released; Linux buildable in Docker (see `CONTRIBUTING.md`)
+- Local models need Ollama or llama.cpp installed and running
+- Anthropic/OpenAI/Google model lists come from the curated catalog (remotely
+  updateable via catalase.dev); live per-provider discovery currently covers Zhipu,
+  Z.ai Coding Plan, Groq and xAI
 - Unsigned installer — Windows SmartScreen will warn on first run; click "More info → Run anyway"
-- Claude Code CLI profile tests deferred: Claude Code CLI is not bundled; install it separately from [claude.ai/code](https://claude.ai/code)
 
 ---
 
@@ -117,32 +90,38 @@ both were verified manually.
 
 | File | Description |
 |---|---|
-| `SHA256SUMS.txt` | SHA-256 checksums for all releases |
+| `Catalase-Setup-1.0.0-alpha.6.exe` (+ `.blockmap`) | Current Windows installer and updater delta map |
+| `SHA256SUMS.txt` | SHA-256 checksums, full history |
 | `alpha.yml` | Electron auto-updater feed for the alpha channel |
 | `VERSIONING.md` | Version scheme and release-channel rules |
-| `desktop-windows.ps1` | Build the Windows installer |
+| `RELEASE_NOTES_1.0.0-alpha.6.md`, `FEATURE_SUMMARY_1.0.0-alpha.6.md` | This release's notes |
+| `desktop-windows.ps1` | Build the Windows installer; output lands in `release\out\windows` (`-OutDir` to change) |
 | `desktop-portable.ps1` | Build the Windows portable app |
 | `backend-windows.ps1`, `backend-portable.ps1` | Freeze the AI backend on Windows |
-| `desktop-linux.sh`, `backend-linux.sh` | Linux AppImage and `.deb`, and the Linux backend freeze |
-| `desktop-mac.sh`, `backend-mac.sh` | macOS scripts (macOS builds are not released yet) |
+| `desktop-linux.sh`, `backend-linux.sh` | Linux AppImage, `.deb` and `.rpm`, and the Linux backend freeze |
+| `desktop-mac.sh`, `backend-mac.sh` | macOS build scripts (macOS builds are not released yet) |
 | `make-checksums.ps1`, `make-checksums.sh` | Write `SHA256SUMS.txt` for a folder of installers |
+| `archive/` | Installers, notes and guides from every superseded release |
 
 ---
 
 ## Build from source
 
-Run from the repo root:
+From the repo root:
 
 ```powershell
-# Windows installer
+# Windows installer: freezes the AI backend and builds the desktop app (release\out\windows)
 .\release\desktop-windows.ps1
 
 # Windows portable
 .\release\desktop-portable.ps1
 ```
 
+Or straight from `apps/desktop`: `npm run dist:win`.
+
 Prerequisites: Python 3.12, Node.js 24.x.  
-See `docs/RELEASING.md` for signing, CI workflow, and Linux/macOS builds.
+See `docs/RELEASING.md` for signing, CI workflow, the hosted model catalog runbook, the
+mandatory post-freeze smoke step, and Linux/macOS builds.
 
 ---
 
@@ -151,5 +130,5 @@ See `docs/RELEASING.md` for signing, CI workflow, and Linux/macOS builds.
 See `SHA256SUMS.txt` for the full history. Current release line:
 
 ```
-bba322fb87bc8c0e212868948e866ffc01d35b5bbd26497477cf4425ccaddb49  Catalase-Setup-0.0.6-alpha.exe
+489f8916797764dce595c625edf9c9c5b5ebe5adcd60afee63924349b39d31ad *Catalase-Setup-1.0.0-alpha.6.exe
 ```

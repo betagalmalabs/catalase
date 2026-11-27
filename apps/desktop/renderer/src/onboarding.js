@@ -13,6 +13,8 @@
 //     (Ollama answering, a CLI on PATH, a key that passed a live test)
 //     rather than marking itself done because the user clicked a button.
 
+import { createOllamaSetup } from './ollamaSetup.js';
+
 const BACKEND_URL = 'http://127.0.0.1:7432';
 const SEEN_KEY = 'catalase.onboarding.completed';
 
@@ -36,10 +38,8 @@ export function createOnboarding(container, { onOpenSettings, onOpenMarketplace 
               <span class="onboarding-step-state" id="onboarding-ollama-state">checking…</span>
             </div>
             <div class="onboarding-step-detail" id="onboarding-ollama-detail"></div>
-            <div class="onboarding-step-actions">
-              <button type="button" id="onboarding-recheck-ollama">Re-check</button>
-              <button type="button" id="onboarding-open-marketplace">Browse models</button>
-            </div>
+            <div class="onboarding-step-detail ollama-setup-progress" id="onboarding-ollama-progress" hidden></div>
+            <div class="onboarding-step-actions" id="onboarding-ollama-actions"></div>
           </div>
 
           <div class="onboarding-step" id="onboarding-step-plan">
@@ -107,28 +107,29 @@ export function createOnboarding(container, { onOpenSettings, onOpenMarketplace 
     }
   }
 
-  async function checkOllama() {
-    ollamaStateEl.textContent = 'checking…';
-    ollamaStateEl.className = 'onboarding-step-state';
-    try {
-      const res = await fetch(`${BACKEND_URL}/ollama/models`);
-      const models = (await res.json()).models || [];
-      if (models.length > 0) {
-        const names = models.map((m) => m.name || m.model).filter(Boolean);
-        ollamaStateEl.textContent = 'ready';
-        ollamaStateEl.classList.add('onboarding-state-ok');
-        ollamaDetailEl.textContent = `Ollama is running with ${names.length} model${names.length === 1 ? '' : 's'}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? '…' : ''}`;
-      } else {
-        ollamaStateEl.textContent = 'no models';
-        ollamaStateEl.classList.add('onboarding-state-warn');
-        ollamaDetailEl.textContent = 'Ollama is running but has no models. Pull one: ollama pull qwen2.5-coder:1.5b — or use Browse models.';
-      }
-    } catch {
-      ollamaStateEl.textContent = 'not detected';
-      ollamaStateEl.classList.add('onboarding-state-warn');
-      ollamaDetailEl.textContent = 'Ollama was not reachable on localhost:11434. Install it from ollama.com, then run: ollama pull qwen2.5-coder:1.5b';
+  // Status-driven: distinguishes "Ollama not installed", "installed but not
+  // running", "running with no models" and "ready", and offers the matching
+  // fix (download / start / install one model right here) instead of only
+  // printing a shell command.
+  const ollamaSetup = createOllamaSetup(
+    {
+      stateEl: ollamaStateEl,
+      detailEl: ollamaDetailEl,
+      actionsEl: container.querySelector('#onboarding-ollama-actions'),
+      progressEl: container.querySelector('#onboarding-ollama-progress'),
+    },
+    {
+      onOpenMarketplace: () => {
+        close();
+        onOpenMarketplace?.();
+      },
+      onOpenSettings: () => {
+        close();
+        onOpenSettings?.();
+      },
     }
-  }
+  );
+  const checkOllama = () => ollamaSetup.refresh();
 
   async function checkPlans() {
     try {
@@ -185,11 +186,6 @@ export function createOnboarding(container, { onOpenSettings, onOpenMarketplace 
 
   container.querySelector('#onboarding-skip').addEventListener('click', close);
   container.querySelector('#onboarding-done').addEventListener('click', close);
-  container.querySelector('#onboarding-recheck-ollama').addEventListener('click', checkOllama);
-  container.querySelector('#onboarding-open-marketplace').addEventListener('click', () => {
-    close();
-    onOpenMarketplace?.();
-  });
   container.querySelector('#onboarding-open-settings').addEventListener('click', () => {
     close();
     onOpenSettings?.();

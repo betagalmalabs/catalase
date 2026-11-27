@@ -14,6 +14,7 @@ import { showErrorToast, showToast, installGlobalErrorHandler } from './toast.js
 import { makeResizable, makeSplitResizable, reclampAllHorizontalPanels } from './resizablePanels.js';
 import { loadOrderSync, loadSavedOrderSync, clearSavedOrder, saveOrder, applyOrder, makePanelReorderable } from './panelOrder.js';
 import { createOnboarding } from './onboarding.js';
+import { createOllamaBanner } from './ollamaSetup.js';
 import { createStartupGate, runWhenBackendReady, runOnEveryBackendReady } from './startupGate.js';
 import { createFileTree } from './fileTree.js';
 import { showPromptDialog } from './promptDialog.js';
@@ -1457,6 +1458,16 @@ const onboarding = createOnboarding(document.getElementById('onboarding-overlay-
 // possible first impression. The startup gate sits above the wizard in
 // z-order, so this also means the wizard is revealed only once the gate clears.
 runWhenBackendReady('onboarding', () => onboarding.showIfFirstRun());
+// Persistent guidance after onboarding: if Ollama is missing, stopped or has
+// no models (a fresh install that skipped the wizard, an uninstall, a daemon
+// that stopped), say so and offer the fix. Re-checked on every backend-ready
+// and on window focus -- starting Ollama in another window should clear it.
+const ollamaBanner = createOllamaBanner(document.getElementById('ollama-banner-host'), {
+  onOpenSettings: () => toggleOverlayPanelExclusive('settings'),
+  onOpenMarketplace: () => toggleOverlayPanelExclusive('marketplace'),
+});
+runOnEveryBackendReady('ollama-banner', () => ollamaBanner.refresh({ keepProgress: true }));
+window.addEventListener('focus', () => ollamaBanner.refresh({ keepProgress: true }));
 // Test hook: lets the smoke test drive the real wizard instead of a stand-in.
 window.__catalaseOnboarding = onboarding;
 

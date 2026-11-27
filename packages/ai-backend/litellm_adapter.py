@@ -65,18 +65,32 @@ def is_local_model(model: str) -> bool:
     ollama_client.py) for the tightest latency path — this adapter handles
     everything else (ADVANCED/EXPERT cloud tiers, and any explicit
     user-picked model via the model selector)."""
-    return model.startswith("ollama/") or (":" in model and "/" not in model)
+    # "hf.co/<org>/<repo>:<quant>" is the local name for a GGUF from Hugging Face
+    # (Ollama's own naming, and what llama.cpp's cache scan lists). It contains
+    # slashes but is never a cloud model.
+    return model.startswith(("ollama/", "hf.co/")) or (":" in model and "/" not in model)
 
 
 # Maps a BYOK provider id (as used by the Settings UI / settingsStore.js) to
 # the litellm model-string prefix it's responsible for, so a per-request key
 # can be attached to the right provider's call without a config file.
 PROVIDER_PREFIXES = {
-    "zhipu": ("glm-", "openai/glm-"),
+    # "zhipu/" is the catalog's own prefix for the GLM-5 family. It has to be
+    # recognised here or those ids resolve to no provider at all: the user's
+    # key is never attached and no api_base override is applied, so the call
+    # falls through to the global litellm.api_base (Ollama on localhost:11434)
+    # and a cloud model fails looking like a local-server outage.
+    # `_litellm_model_string` rewrites it to "openai/" before dispatch.
+    "zhipu": ("glm-", "openai/glm-", "zhipu/"),
     "anthropic": ("claude-", "anthropic/"),
     "openai": ("gpt-", "openai/"),
     "google": ("gemini-", "gemini/", "google/"),
     "openrouter": ("openrouter/",),
+    # litellm routes these natively (groq/<model>, xai/<model>), so adding
+    # the prefix here is the entire wiring a new BYOK provider needs for its
+    # key to attach — no api_base override, no model-string rewrite.
+    "groq": ("groq/",),
+    "xai": ("xai/",),
 }
 
 # Zhipu / Z.ai ships two different billing surfaces on two different hosts,
@@ -111,6 +125,16 @@ def provider_for_model(model: str) -> str | None:
         if model.startswith(prefixes):
             return provider
     return None
+
+
+def _litellm_model_string(model: str) -> str:
+    """The model string litellm is actually called with. Z.ai is reached over
+    an OpenAI-compatible endpoint, so the catalog's "zhipu/glm-..." ids have
+    to go out as "openai/glm-...". Provider lookup still runs against the
+    original id, so the key and api_base are chosen before this rewrite."""
+    if model.startswith("zhipu/"):
+        return "openai/" + model[len("zhipu/") :]
+    return model
 
 
 def _api_base_for_model(model: str) -> str | None:
@@ -194,7 +218,7 @@ async def _stream_one(
     api_base: str | None = None,
 ) -> AsyncIterator[str]:
     kwargs = {
-        "model": model,
+        "model": _litellm_model_string(model),
         "messages": [{"role": "user", "content": _build_user_content(message, images)}],
         "stream": True,
     }
@@ -320,7 +344,7 @@ def agent_model_string(model: str) -> str:
     here or litellm raises BadRequestError: LLM Provider NOT provided."""
     if is_local_model(model) and not model.startswith("ollama/"):
         return f"ollama/{model}"
-    return model
+    return _litellm_model_string(model)
 
 
 async def agent_completion(
@@ -389,14 +413,33 @@ async def agent_completion(
 
 
 async def test_key(*, provider: str, api_key: str) -> str:
-    """Fire a minimal, cheap completion to confirm a key is valid and the
-    model is reachable (spec Section 15: 'test call' on key entry). Returns
-    the model name used for the test. Raises on failure — the caller (main.py
-    /settings/test-key) classifies the exception the same way chat does."""
+    """Fire a minimal, cheap call to confirm a key is valid and reachable
+    (spec Section 15: 'test call' on key entry). Returns the model name used
+    for the test. Raises on failure — the caller (main.py /settings/test-key)
+    classifies the exception the same way chat does.
+
+    Providers listed in provider_discovery's endpoint map verify via GET
+    /models instead of a probe completion: it costs zero tokens, and — the
+    reason the GLM probes below keep drifting — it can never fail because
+    the hardcoded probe model name was retired."""
+    if provider in ("groq", "xai"):
+        from provider_discovery import discover_provider_models
+
+        models = await discover_provider_models(provider_id=provider, api_key=api_key)
+        if not models:
+            raise PermissionError(
+                f"The {provider} endpoint accepted the request but returned no models — "
+                f"check that the key's account/plan actually has model access."
+            )
+        return models[0]
     probe_model = {
         "anthropic": "anthropic/claude-haiku-4-5-20251001",
         "openai": "openai/gpt-4o-mini",
-        "google": "gemini/gemini-1.5-flash",
+        # gemini-1.5-flash is retired and is not in the catalog; it raised
+        # NotFoundError, which the branch below reports as an invalid key, so
+        # a perfectly good Google key failed its Settings test. Same failure
+        # mode as the GLM note below. Probe a model the catalog actually ships.
+        "google": "gemini/gemini-2.5-flash",
         # glm-4-flash / glm-4 / glm-4-air all return Zhipu error 1211 ("model
         # does not exist") on the current v4 endpoint. Combined with the
         # NotFoundError branch below, that made a valid key report as invalid.

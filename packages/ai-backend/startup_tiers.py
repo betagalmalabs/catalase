@@ -127,7 +127,7 @@ class StartupTiers:
         """Lets a background task queue behind a higher-priority tier."""
         try:
             await asyncio.wait_for(self._events[tier].wait(), timeout)
-        except TimeoutError:
+        except asyncio.TimeoutError:  # not the builtin TimeoutError before Python 3.11
             return False
         return True
 

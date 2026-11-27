@@ -22,6 +22,8 @@ from litellm_adapter import (
         ("qwen2.5-coder:7b", True),
         ("qwen2.5-coder:1.5b", True),
         ("llama3.1:8b", True),
+        ("hf.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF:Q4_K_M", True),
+        ("hf.co/bartowski/Qwen_Qwen3-8B-GGUF:Q4_K_M", True),
         ("claude-sonnet-4", False),
         ("claude-opus-4", False),
         ("gpt-4", False),
@@ -245,6 +247,39 @@ async def test_cloud_model_without_key_raises_clean_auth_error(monkeypatch):
 )
 def test_provider_for_model(model, expected_provider):
     assert provider_for_model(model) == expected_provider
+
+
+def _catalog_cloud_models():
+    import json
+    from pathlib import Path
+
+    data = json.loads((Path(__file__).resolve().parents[1] / "data" / "model_catalog_baseline.json").read_text())
+    models = data["models"] if isinstance(data, dict) else data
+    return [m for m in models if "Cloud" in m.get("group", "")]
+
+
+@pytest.mark.parametrize("entry", _catalog_cloud_models(), ids=lambda e: e["id"])
+def test_every_catalog_cloud_id_resolves_to_its_declared_provider(entry):
+    """The prefix table and the shipped catalog are edited independently, and
+    nothing previously tied them together: the parametrized cases above are
+    hand-written strings, so when the GLM-5 family shipped under a "zhipu/"
+    prefix that PROVIDER_PREFIXES did not list, every GLM-5 request silently
+    resolved to no provider. That meant no API key was attached and no
+    api_base override was applied, so the call fell through to the global
+    litellm.api_base -- Ollama on localhost:11434 -- and a cloud model failed
+    looking like a local-server outage. Assert the two lists agree."""
+    assert provider_for_model(entry["id"]) == entry["provider"]
+
+
+@pytest.mark.parametrize("entry", _catalog_cloud_models(), ids=lambda e: e["id"])
+def test_catalog_cloud_ids_dispatch_with_a_litellm_provider_prefix(entry):
+    """A resolved provider is not enough: the string handed to litellm must
+    also carry a prefix litellm itself understands. Z.ai is OpenAI-compatible,
+    so "zhipu/..." has to go out as "openai/..." or litellm raises
+    BadRequestError: LLM Provider NOT provided."""
+    dispatched = litellm_adapter._litellm_model_string(entry["id"])
+    assert not dispatched.startswith("zhipu/")
+    assert dispatched.startswith(("anthropic/", "openai/", "gemini/", "openrouter/"))
 
 
 class _FakeChunk:

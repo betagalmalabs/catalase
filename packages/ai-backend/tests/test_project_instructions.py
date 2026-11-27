@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -255,15 +256,21 @@ def test_utf8_bom_content_still_works(tmp_path):
 
 
 def test_very_long_file_path(tmp_path):
-    # Create a deeply nested directory whose path is near OS limits
+    # Create a deeply nested directory whose path is near OS limits.
+    # On Windows, the default MAX_PATH is 260 chars. Using the \\?\ prefix
+    # bypasses this limit without needing the LongPathsEnabled registry key.
     sub = tmp_path
+    if os.name == "nt":
+        raw = str(sub)
+        if not raw.startswith("\\\\?\\"):
+            sub = Path("\\\\?\\" + raw)
     for _ in range(5):
         sub = sub / ("longdirname" * 4)
         try:
-            sub.mkdir(exist_ok=True)
+            sub.mkdir(parents=True, exist_ok=True)
         except OSError:
             pytest.skip("OS does not support very long paths")
-    _write(sub, "CLAUDE.md", "deep content")
+    _write(sub, "CATALASE.md", "deep content")
     result = _load(str(sub))
     assert result == "deep content"
 
@@ -281,6 +288,7 @@ def test_load_project_instructions_returns_none_for_none_root():
 def test_model_input_prefixed_when_catalase_md_present(tmp_path):
     """Verify the string that _handle_chat builds when a CATALASE.md is present."""
     _write(tmp_path, "CATALASE.md", "Do only good things.")
+    _load(str(tmp_path))
     # Simulate what _handle_chat does
     message = "Hello, world"
     model_input = message

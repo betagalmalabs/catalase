@@ -119,10 +119,41 @@ def test_marketplace_install_known_model_streams_ollama_pull_progress(client, mo
         yield {"status": "downloading", "completed": 50, "total": 100}
         yield {"status": "success"}
 
+    # Installs are preflighted (Ollama reachable, enough disk/RAM) before any
+    # download starts; pin those so this test exercises only the stream.
+    import ollama_setup
+
+    async def fake_probe(base_url=None):
+        return True, []
+
+    monkeypatch.setattr(ollama_setup, "probe_ollama", fake_probe)
+    monkeypatch.setattr(ollama_setup, "free_disk_gb", lambda path=None: 500.0)
+    monkeypatch.setattr(
+        ollama_setup,
+        "preflight_pull",
+        lambda model, **kw: {"level": "ok", "can_override": False, "code": None, "message": ""},
+    )
     monkeypatch.setattr(main.ollama, "pull_model", fake_pull_model)
     resp = client.get("/marketplace/models/mistral-7b/install")
     assert resp.status_code == 200
     assert "success" in resp.text
+
+
+def test_marketplace_install_reports_ollama_not_installed(client, monkeypatch):
+    """The Marketplace Install button used to stream nothing useful when
+    Ollama was missing; it must now return an explicit, actionable error."""
+    import json as _json
+
+    import ollama_setup
+
+    async def fake_probe(base_url=None):
+        return False, []
+
+    monkeypatch.setattr(ollama_setup, "probe_ollama", fake_probe)
+    monkeypatch.setattr(ollama_setup, "find_ollama_binary", lambda: None)
+    resp = client.get("/marketplace/models/mistral-7b/install")
+    first = _json.loads(resp.text.splitlines()[0])
+    assert first["status"] == "error" and first["code"] == "ollama_not_installed"
 
 
 # ---------------------------------------------------------------------------

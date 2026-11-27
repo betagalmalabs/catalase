@@ -22,6 +22,8 @@ async def test_cancelling_pull_closes_the_underlying_stream(monkeypatch):
     closed = {"stream_exited": False}
 
     class _FakeStreamCtx:
+        status_code = 200  # a real httpx response always has one; pull_model checks it
+
         async def __aenter__(self):
             return self
 
@@ -88,6 +90,19 @@ def test_marketplace_install_route_streams_real_progress_from_the_generator(monk
         yield {"status": "pulling", "completed": 1, "total": 100}
         yield {"status": "success"}
 
+    import ollama_setup
+
+    async def fake_probe(base_url=None):
+        return True, []
+
+    # Installs are preflighted before streaming; pin the machine state so this
+    # test exercises only the stream contract.
+    monkeypatch.setattr(ollama_setup, "probe_ollama", fake_probe)
+    monkeypatch.setattr(
+        ollama_setup,
+        "preflight_pull",
+        lambda model, **kw: {"level": "ok", "can_override": False, "code": None, "message": ""},
+    )
     client = TestClient(main.app)
     monkeypatch.setattr(main.ollama, "pull_model", fake_pull_model)
 

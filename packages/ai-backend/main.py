@@ -30,12 +30,16 @@ import logging
 import signal
 import threading
 import time
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+import local_inference
+import ollama_registry
+import ollama_setup
 from agent_tools import (
     KNOWN_TOOL_NAMES,
     TOOL_DEFINITIONS,
@@ -66,12 +70,11 @@ from completion import LATENCY_EXPECTATIONS as COMPLETION_LATENCY_EXPECTATIONS
 from completion import complete as complete_inline
 from cost_tracker import CostTracker
 from entitlements import probe_entitlement
-from errors import classify_exception
+from errors import LocalBackendError, classify_exception
 from litellm_adapter import (
     EFFORT_CAPABLE_MODEL_PREFIXES,
     THINKING_CAPABLE_MODEL_PREFIXES,
     VALID_EFFORT_LEVELS,
-    agent_completion,
     is_local_model,
     preload_litellm,
     provider_for_model,
@@ -79,6 +82,7 @@ from litellm_adapter import (
     stream_completion_with_fallback,
     test_key,
 )
+from litellm_adapter import agent_completion as _litellm_agent_completion
 from marketplace import CATALOG as MARKETPLACE_CATALOG
 from marketplace import find_model_by_id as marketplace_find_model_by_id
 from marketplace import list_models as marketplace_list_models
@@ -91,6 +95,7 @@ from model_catalog import get_catalog_version as get_model_catalog_version
 from ollama_client import OllamaClient
 from openrouter_discovery import get_openrouter_models
 from pmp_store import PMPStore
+from provider_discovery import discover_provider_models
 from repo_map import RepoMap, build_project, update_file
 from router import LOCAL_FALLBACK_MODEL, HybridRouter
 from startup_tiers import startup_tiers
@@ -126,6 +131,23 @@ CHAT_HISTORY_TURNS = 6
 
 router = HybridRouter()
 ollama = OllamaClient()
+
+
+async def agent_completion(*, model: str, messages: list[dict], tools: list[dict], **kwargs) -> dict:
+    """litellm_adapter.agent_completion, except that a local model is served by
+    whichever backend Settings selects. Ollama keeps the full path (including
+    tool calls). llama.cpp answers through local_inference.complete_chat, which
+    describes the tools in the prompt and parses the model's reply (a model that
+    does not follow the format simply answers in text)."""
+    if not is_local_model(model):
+        return await _litellm_agent_completion(model=model, messages=messages, tools=tools, **kwargs)
+    decision = await local_inference.choose_backend(ollama, model.removeprefix("ollama/"))
+    if decision.backend == local_inference.BACKEND_OLLAMA:
+        return await _litellm_agent_completion(model=model, messages=messages, tools=tools, **kwargs)
+    if decision.backend == local_inference.BACKEND_ERROR:
+        raise LocalBackendError("LOCAL_BACKEND_ERROR", decision.reason, "Check Settings > Local inference backend.")
+    return await local_inference.complete_chat(ollama, model=model.removeprefix("ollama/"), messages=messages, tools=tools)
+
 
 # Periodic Marketplace catalog refresh (new background task -- no existing
 # scheduler/cron infrastructure to extend in this backend; a Playwright
@@ -262,7 +284,7 @@ async def _warm_up_vcm_matplotlib() -> None:
 # stale orphaned process left over from a PREVIOUS install -- a user who
 # installed a new version could silently keep talking to the old one
 # forever, with nothing on screen to suggest why newer fixes didn't apply).
-BACKEND_VERSION = "0.0.6-alpha.2"
+BACKEND_VERSION = "1.0.0-alpha.6"
 
 # Chat/`/remember`/history with NO folder open (new in 1.0.22): previously
 # every one of these required a real workspace root, since _get_pmp_store()
@@ -382,8 +404,110 @@ async def effort_levels() -> dict:
 
 @app.get("/ollama/models")
 async def list_ollama_models() -> dict:
-    models = await ollama.list_models()
+    # Ollama's own list normally; the GGUFs llama.cpp can run when Ollama is
+    # down (auto) or llama.cpp is forced -- see local_inference.effective_models.
+    models = await local_inference.effective_models(ollama)
     return {"models": models}
+
+
+@app.get("/ollama/status")
+async def ollama_status() -> dict:
+    """First-run / health state for local models: not_installed, not_running,
+    no_models or ready, plus a hardware-appropriate model to offer when the
+    list is empty. Never raises -- an unreachable Ollama is a state, not an
+    error, so the desktop UI can always render guidance."""
+    status = await ollama_setup.get_status(ollama)
+    # llama.cpp can serve Ollama's downloaded GGUFs without the daemon, so a
+    # machine with it set up is not "unusable" just because Ollama is absent.
+    local = local_inference.summary()
+    status["backend_preference"] = local["preference"]
+    status["llamacpp"] = {
+        "usable": local["llamacpp_usable"],
+        "gguf_model_count": local["gguf_model_count"],
+        "gguf_models": [m["tag"] for m in local["gguf_models"]],
+    }
+    status["fallback_ready"] = bool(
+        status["state"] != ollama_setup.STATE_READY
+        and local["preference"] != "ollama"
+        and local["llamacpp_usable"]
+        and local["gguf_model_count"] > 0
+    )
+    # llama.cpp is set up but has nothing to run (and Ollama cannot help): offer
+    # a direct download that needs no Ollama.
+    status["llamacpp_needs_model"] = bool(
+        status["state"] != ollama_setup.STATE_READY
+        and local["preference"] != "ollama"
+        and local["llamacpp_usable"]
+        and local["gguf_model_count"] == 0
+    )
+    if status["llamacpp_needs_model"] or status["state"] in (ollama_setup.STATE_NO_MODELS, ollama_setup.STATE_READY):
+        try:
+            status["recommended"] = ollama_setup.recommend_model()
+        except Exception:
+            status["recommended"] = None
+    return status
+
+
+@app.post("/ollama/start")
+async def ollama_start() -> dict:
+    """Starts an installed-but-stopped Ollama daemon (`ollama serve`)."""
+    return await ollama_setup.start_daemon(ollama)
+
+
+@app.get("/ollama/preflight")
+async def ollama_preflight(model: str) -> dict:
+    """Disk/RAM verdict for pulling `model`, without starting the download."""
+    return ollama_setup.preflight_pull(model)
+
+
+async def _guarded_pull(tag: str, *, force: bool, allow_override: bool = True) -> AsyncIterator[dict]:
+    """Shared by /ollama/pull and the Marketplace install route: refuse a
+    doomed pull up front with a reason, then stream progress as usual.
+    `allow_override=False` (the Marketplace) makes a RAM refusal final: the
+    `force` flag is ignored and the event never advertises an override.
+
+    The install goes through Ollama's daemon, or -- when the backend choice
+    says llama.cpp, or Auto with Ollama not running -- is downloaded directly
+    into Catalase's own model folder, so llama.cpp works without Ollama."""
+    force = force and allow_override
+    backend = await local_inference.choose_pull_backend(ollama)
+    target_dir = None
+    if backend == local_inference.BACKEND_LLAMACPP:
+        if not local_inference.llamacpp_usable():
+            yield {
+                "status": "error",
+                "code": "llamacpp_not_set_up",
+                "error": "llama.cpp is selected but not set up yet. Install llama-cpp-python in Settings > "
+                "Local inference backend, or switch the backend to Auto or Ollama.",
+            }
+            return
+        target_dir = ollama_registry.own_models_dir()
+    else:
+        status = await ollama_setup.get_status(ollama)
+        if not status["running"]:
+            code = "ollama_not_running" if status["installed"] else "ollama_not_installed"
+            yield {
+                "status": "error",
+                "code": code,
+                "error": status["message"],
+                "download_url": status["download_url"],
+            }
+            return
+    verdict = ollama_setup.preflight_pull(tag, target_dir=target_dir)
+    if verdict["level"] == "block" and not (force and verdict["can_override"]):
+        yield {
+            "status": "error",
+            "code": verdict["code"],
+            "error": verdict["message"],
+            "can_override": verdict["can_override"] and allow_override,
+            "preflight": verdict,
+        }
+        return
+    if verdict["level"] == "warn":
+        yield {"status": "warning", "code": verdict["code"], "message": verdict["message"]}
+    stream = ollama_registry.pull(tag) if backend == local_inference.BACKEND_LLAMACPP else ollama.pull_model(tag)
+    async for progress in stream:
+        yield progress
 
 
 @app.get("/models/catalog")
@@ -491,6 +615,7 @@ async def get_inference_backend_status() -> dict:
         "llamacpp_available": is_usable(),
         "recommended_backend": "llamacpp" if should_prefer_llamacpp(profile) else "ollama",
         "recommended_quantization": recommended_quantization(profile),
+        **{k: v for k, v in local_inference.summary().items() if k != "llamacpp_usable"},
         "hardware": {
             "total_ram_gb": profile.total_ram_gb,
             "available_ram_gb": profile.available_ram_gb,
@@ -499,6 +624,19 @@ async def get_inference_backend_status() -> dict:
             "available_vram_gb": profile.available_vram_gb,
         },
     }
+
+
+@app.post("/system/inference-backend/preference")
+async def set_inference_backend_preference(request: Request) -> dict:
+    """Settings > Local inference backend: auto | ollama | llamacpp."""
+    from llamacpp_client import BACKEND_CHOICES, set_backend_preference
+
+    body = await request.json()
+    choice = body.get("preference")
+    if choice not in BACKEND_CHOICES:
+        raise HTTPException(status_code=400, detail=f"preference must be one of {list(BACKEND_CHOICES)}.")
+    set_backend_preference(choice)
+    return {"ok": True, "preference": choice}
 
 
 @app.get("/system/inference-backend/interpreter-candidates")
@@ -519,7 +657,7 @@ async def set_interpreter(request: Request) -> JSONResponse:
     saving -- actually spawns the interpreter and asks it to import
     llama_cpp, rather than trusting a path string alone."""
     from llamacpp_client import set_external_interpreter
-    from llamacpp_external import check_interpreter
+    from llamacpp_external import check_interpreter, resolve_interpreter_path
 
     body = await request.json()
     interpreter_path = body.get("interpreter_path")
@@ -527,11 +665,13 @@ async def set_interpreter(request: Request) -> JSONResponse:
         set_external_interpreter(None)
         return JSONResponse({"ok": True, "cleared": True})
 
+    # A folder (e.g. pip's site-packages "Location") resolves to the python.exe that owns it.
+    interpreter_path, note = resolve_interpreter_path(interpreter_path)
     ok, error = await check_interpreter(interpreter_path)
     if not ok:
         return JSONResponse({"ok": False, "error": error}, status_code=200)
     set_external_interpreter(interpreter_path)
-    return JSONResponse({"ok": True})
+    return JSONResponse({"ok": True, "interpreter_path": interpreter_path, "note": note})
 
 
 @app.post("/system/inference-backend/install")
@@ -549,7 +689,7 @@ async def install_llama_cpp(request: Request) -> StreamingResponse:
     above already uses -- a successful install is immediately verified and
     saved with zero extra round trips from the renderer."""
     from llamacpp_client import set_external_interpreter
-    from llamacpp_external import check_interpreter, install_llama_cpp_python
+    from llamacpp_external import check_interpreter, install_llama_cpp_python, resolve_interpreter_path
 
     body = await request.json()
     interpreter_path = body.get("interpreter_path")
@@ -559,6 +699,7 @@ async def install_llama_cpp(request: Request) -> StreamingResponse:
             media_type="application/x-ndjson",
             status_code=400,
         )
+    interpreter_path, _note = resolve_interpreter_path(interpreter_path)
 
     async def event_stream():
         async for event in install_llama_cpp_python(interpreter_path):
@@ -590,7 +731,7 @@ async def marketplace_models(include_hidden: bool = False) -> dict:
     specifically rather than a second, separately-fetched list."""
     from llamacpp_client import recommended_quantization
 
-    installed = await ollama.list_models()
+    installed = await local_inference.effective_models(ollama)
     installed_tags = {m.get("name") or m.get("model") for m in installed}
     listings = marketplace_list_models(installed_tags=installed_tags, include_hidden=include_hidden)
     # Quantized-model download suggestions (plan section 3): flags any
@@ -635,7 +776,7 @@ async def marketplace_install_model(model_id: str) -> StreamingResponse:
     discovered (HuggingFace) or custom entry could never actually be
     installed via this route, even though it was visibly listed as
     installable in the Marketplace panel."""
-    installed = await ollama.list_models()
+    installed = await local_inference.effective_models(ollama)
     installed_tags = {m.get("name") or m.get("model") for m in installed}
     catalog_model = marketplace_find_model_by_id(model_id, installed_tags=installed_tags)
     if catalog_model is None:
@@ -646,7 +787,9 @@ async def marketplace_install_model(model_id: str) -> StreamingResponse:
         )
 
     async def event_stream():
-        async for progress in ollama.pull_model(catalog_model.ollama_tag):
+        # Marketplace installs are never overridable: a model the machine cannot
+        # hold in RAM is blocked, not merely warned about.
+        async for progress in _guarded_pull(catalog_model.ollama_tag, force=False, allow_override=False):
             yield json.dumps(progress) + "\n"
 
     return StreamingResponse(event_stream(), media_type="application/x-ndjson")
@@ -659,6 +802,11 @@ async def marketplace_delete_model(ollama_tag: str) -> dict:
     installs, which have no catalog id to look up). Delegates to Ollama's
     own DELETE /api/delete; frees disk space immediately since Ollama
     stores model blobs on delete, not just an index entry."""
+    # A model Catalase downloaded itself (llama.cpp, no Ollama) lives in
+    # Catalase's own folder; Ollama's folder is never touched from here.
+    if ollama_registry.is_own_model(ollama_tag):
+        ollama_registry.delete(ollama_tag)
+        return {"status": "deleted"}
     result = await ollama.delete_model(ollama_tag)
     if result.get("status") == "error":
         raise HTTPException(status_code=502, detail=result["error"])
@@ -722,7 +870,7 @@ async def marketplace_unhide(model_id: str) -> dict:
 
 
 @app.get("/ollama/pull")
-async def ollama_pull(model: str) -> StreamingResponse:
+async def ollama_pull(model: str, force: bool = False) -> StreamingResponse:
     """In-IDE model pull (spec: 'Implement in-IDE model pull UI'). Streams
     newline-delimited JSON progress events straight through from Ollama's
     own /api/pull — a GET (not POST) so the renderer can drive it with a
@@ -730,7 +878,7 @@ async def ollama_pull(model: str) -> StreamingResponse:
     WebSocket just for this one flow."""
 
     async def event_stream():
-        async for progress in ollama.pull_model(model):
+        async for progress in _guarded_pull(model, force=force):
             yield json.dumps(progress) + "\n"
 
     return StreamingResponse(event_stream(), media_type="application/x-ndjson")
@@ -955,7 +1103,7 @@ async def _generate_vcm_summary(root: str) -> str:
     )
     try:
         parts = []
-        async for delta in ollama.stream_chat(model=LOCAL_FALLBACK_MODEL, message=prompt):
+        async for delta in local_inference.stream_chat(ollama, model=LOCAL_FALLBACK_MODEL, message=prompt):
             parts.append(delta)
         summary = "".join(parts).strip()
         if summary.startswith("[catalase]") or not summary:
@@ -1215,7 +1363,7 @@ async def git_generate_commit_message(request: Request) -> JSONResponse:
         parts = []
         api_keys = body.get("api_keys") or {}
         if is_local_model(model_to_use):
-            async for delta in ollama.stream_chat(model=model_to_use, message=prompt):
+            async for delta in local_inference.stream_chat(ollama, model=model_to_use, message=prompt):
                 parts.append(delta)
         else:
             async for _used_model, delta in stream_completion_with_fallback(model=model_to_use, message=prompt, api_keys=api_keys):
@@ -1293,7 +1441,7 @@ async def git_generate_pr_description(request: Request) -> JSONResponse:
         parts = []
         api_keys = body.get("api_keys") or {}
         if is_local_model(model_to_use):
-            async for delta in ollama.stream_chat(model=model_to_use, message=prompt):
+            async for delta in local_inference.stream_chat(ollama, model=model_to_use, message=prompt):
                 parts.append(delta)
         else:
             async for _used_model, delta in stream_completion_with_fallback(model=model_to_use, message=prompt, api_keys=api_keys):
@@ -1368,7 +1516,7 @@ async def git_explain_diff(request: Request) -> JSONResponse:
         parts = []
         api_keys = body.get("api_keys") or {}
         if is_local_model(model_to_use):
-            async for delta in ollama.stream_chat(model=model_to_use, message=prompt):
+            async for delta in local_inference.stream_chat(ollama, model=model_to_use, message=prompt):
                 parts.append(delta)
         else:
             async for _used_model, delta in stream_completion_with_fallback(model=model_to_use, message=prompt, api_keys=api_keys):
@@ -1432,6 +1580,40 @@ async def settings_test_key(request: Request) -> JSONResponse:
     except Exception as exc:
         error = classify_exception(exc, model=provider)
         return JSONResponse({"ok": False, "error": error.to_dict()}, status_code=200)
+
+
+@app.post("/providers/models")
+async def providers_models(request: Request) -> JSONResponse:
+    """Live model list from a provider's own GET /models endpoint, using the
+    caller-supplied key (same posture as /settings/test-key above: the key
+    arrives per-request from the Electron main process and is never stored
+    or logged here). Drives the Model dropdown's live rows for BYOK and
+    coding-plan providers so the picker tracks what the provider actually
+    serves (e.g. new GLM ids) instead of a hardcoded list frozen at release
+    time.
+
+    Provider-side failures degrade to {"models": [], "error": ...} rather
+    than raising — the renderer keeps its hardcoded fallback rows whenever
+    discovery returns nothing, exactly like the OpenRouter group's posture."""
+    body = await request.json()
+    provider = body.get("provider")
+    key = body.get("key")
+    if not provider or not key:
+        return JSONResponse(
+            {"error": {"code": "BAD_REQUEST", "message": "provider and key are required."}},
+            status_code=400,
+        )
+    try:
+        models = await discover_provider_models(provider_id=provider, api_key=key)
+    except ValueError as exc:
+        return JSONResponse(
+            {"error": {"code": "BAD_REQUEST", "message": str(exc)}},
+            status_code=400,
+        )
+    except Exception as exc:
+        error = classify_exception(exc, model=provider)
+        return JSONResponse({"models": [], "error": error.to_dict()}, status_code=200)
+    return JSONResponse({"models": models})
 
 
 @app.post("/claude-code-cli/auth-logout")
@@ -2268,7 +2450,7 @@ async def _handle_chat(websocket: WebSocket, msg: dict, cost_tracker: CostTracke
             async for delta in coding_plan_stream_cli_chat(provider_id=cli_provider_id, message=model_input, model=cli_provider_model):
                 await _emit_token(delta)
         elif is_local_model(model):
-            async for delta in ollama.stream_chat(model=model, message=model_input):
+            async for delta in local_inference.stream_chat(ollama, model=model, message=model_input):
                 await _emit_token(delta)
         else:
             effort = msg.get("effort")  # Effort-level picker (Claude Code parity gap): "low"|"medium"|"high", ignored for models that don't support it

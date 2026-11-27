@@ -22,11 +22,24 @@ class CatalaseError:
         return {"type": "error", "code": self.code, "message": self.message, "hint": self.hint}
 
 
+class LocalBackendError(Exception):
+    """A local-model failure whose cause and fix are already known (llama.cpp
+    not set up, a tool-calling request llama.cpp cannot serve...), so it
+    reaches the user as-is instead of as UNKNOWN_ERROR."""
+
+    def __init__(self, code: str, message: str, hint: str):
+        super().__init__(message)
+        self.code, self.message, self.hint = code, message, hint
+
+
 def classify_exception(exc: Exception, *, model: str) -> CatalaseError:
     """Map a raw exception to a structured, user-actionable error. Falls
     back to a generic-but-still-typed error for anything unrecognized,
     rather than ever leaking a bare Python traceback string to the UI."""
     exc_name = type(exc).__name__
+    if isinstance(exc, LocalBackendError):
+        return CatalaseError(code=exc.code, message=exc.message, hint=exc.hint)
+
     exc_text = str(exc)
 
     # Matched case-insensitively against several real provider phrasings
@@ -67,6 +80,23 @@ def classify_exception(exc: Exception, *, model: str) -> CatalaseError:
             code="RATE_LIMITED",
             message=f"The provider for '{model}' rate-limited this request.",
             hint="Wait a moment and retry, or switch to a different model in the model selector.",
+        )
+
+    # Checked BEFORE the connection branch below. A read timeout means the
+    # server accepted the request and then took too long to answer -- on a
+    # local model that is almost always a model too heavy for the machine
+    # (prefill thrashing against RAM), not an unreachable daemon. Reporting
+    # it as a connection failure sent users to check whether Ollama was
+    # running when Ollama was running fine and simply could not finish.
+    # Ordering matters: httpx.ConnectTimeout subclasses TimeoutException but
+    # its name also contains "Connect", so the connection branch would claim
+    # it first if this came after.
+    if "Timeout" in exc_name or "timed out" in lowered:
+        return CatalaseError(
+            code="MODEL_TIMEOUT",
+            message=f"'{model}' did not finish responding in time.",
+            hint="This usually means the model is too large for this machine's memory. "
+            "Try a smaller local model, close other applications to free RAM, or switch to a cloud model.",
         )
 
     if "ConnectError" in exc_name or "ConnectionError" in exc_name:

@@ -12,7 +12,7 @@
   verify single files with `certutil -hashfile <file> SHA256` and compare
   against the line for that file.
 
-  Covers the distributable artifact types (exe/appimage/deb/dmg/zip) —
+  Covers the distributable artifact types (exe/appimage/deb/rpm/dmg/zip) —
   the same set the CI release workflow hashes. Feed/blockmap files are
   not included: they are inputs to the updater, not things a user runs.
 
@@ -38,11 +38,11 @@ if (-not (Test-Path $Path -PathType Container)) {
 # a byte-identical SHA256SUMS.txt, so a diff between release bundles means
 # the artifacts differ, not the file's ordering.
 $artifacts = Get-ChildItem $Path -File |
-    Where-Object { $_.Extension -in '.exe', '.appimage', '.deb', '.dmg', '.zip' } |
+    Where-Object { $_.Extension -in '.exe', '.appimage', '.deb', '.rpm', '.dmg', '.zip' } |
     Sort-Object Name
 
 if (-not $artifacts) {
-    throw "No distributable artifacts (.exe/.appimage/.deb/.dmg/.zip) found in $Path"
+    throw "No distributable artifacts (.exe/.appimage/.deb/.rpm/.dmg/.zip) found in $Path"
 }
 
 $lines = foreach ($file in $artifacts) {

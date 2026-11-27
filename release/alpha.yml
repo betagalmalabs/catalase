@@ -1,8 +1,13 @@
-version: 0.0.6-alpha.2
-files:
-  - url: Catalase-Setup-0.0.6-alpha.2.exe
-    sha512: MfMPdiHGmz8gz6LJ2evykhC7JMfQCT7+/MPnDrYq4QEuWBwGUAt7GN+PhmRQIJCQGZRBoHj1WMhvtFBAhvRY/w==
-    size: 512357223
-path: Catalase-Setup-0.0.6-alpha.2.exe
-sha512: MfMPdiHGmz8gz6LJ2evykhC7JMfQCT7+/MPnDrYq4QEuWBwGUAt7GN+PhmRQIJCQGZRBoHj1WMhvtFBAhvRY/w==
-releaseDate: '2026-11-14T08:27:00.416Z'
+{
+  "version": "1.0.0-alpha.6",
+  "files": [
+    {
+      "url": "Catalase-Setup-1.0.0-alpha.6.exe",
+      "sha512": "Hk+6tKjfoKDmdkR/8IW5LhrkRCTSxHQA5kvd2KKGyiQxnluoLcVc33nZsf4mJ9eAkECzpK+xGQnnSdU5LzcNfg==",
+      "size": 257470705
+    }
+  ],
+  "path": "Catalase-Setup-1.0.0-alpha.6.exe",
+  "sha512": "Hk+6tKjfoKDmdkR/8IW5LhrkRCTSxHQA5kvd2KKGyiQxnluoLcVc33nZsf4mJ9eAkECzpK+xGQnnSdU5LzcNfg==",
+  "releaseDate": "2026-11-27T06:14:28.603175Z"
+}

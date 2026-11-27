@@ -17,6 +17,7 @@ const preferencesStore = require('./preferencesStore.js');
 const readiness = require('./backendReadiness.js');
 const backendToken = require('./backendToken.js');
 const { createWatchdog } = require('./backendWatchdog.js');
+const procTree = require('./procTree.js');
 
 let backendProcess = null;
 let backendSpawnedAt = null;
@@ -366,10 +367,32 @@ async function awaitHealthyThenReady({ reason }) {
 // Recovery for a backend that is running but not answering (see
 // backendWatchdog.js): kill the whole tree, free the port, and go through the
 // normal bounded respawn path.
-async function recoverHungBackend(failures) {
+// Last lines of the backend's own log, for the line that says it is being
+// restarted: the one place a hang's cause might be visible afterwards.
+function backendLogTail(lines = 15) {
+  try {
+    const file = backendLogPath();
+    if (!file) return '';
+    const size = fs.statSync(file).size;
+    const fd = fs.openSync(file, 'r');
+    try {
+      const len = Math.min(size, 8192);
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, size - len);
+      return buf.toString('utf8').split('\n').filter(Boolean).slice(-lines).join('\n');
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch { return ''; }
+}
+
+async function recoverHungBackend(failures, details = {}) {
   const old = backendProcess;
   if (!old || shuttingDown) return;
-  console.error(`[ai-backend] not answering /health (${failures} checks in a row) -- restarting it`);
+  const why = details.reason ? `; last probe: ${details.reason}` : '';
+  console.error(`[ai-backend] not answering /health (${failures} checks in a row${why}) -- restarting it`);
+  const tail = backendLogTail();
+  if (tail) console.error(`[ai-backend] last lines of its log before the restart:\n${tail}`);
   const spawnedAt = backendSpawnedAt;
   backendProcess = null; // its exit is now expected, not a crash to respawn from
   readiness.markStarting({ reason: 'respawning', detail: 'The AI backend stopped responding. Restarting it…' });
@@ -380,10 +403,26 @@ async function recoverHungBackend(failures) {
   await attemptRespawn();
 }
 
+// Linux only: whether the backend's process tree used CPU since the last
+// check. A backend that is not answering but is busy is working, not hung (see
+// backendWatchdog.js). Elsewhere there is no cheap way to tell, so the
+// watchdog behaves as it always did.
+const backendIsWorking = process.platform === 'linux'
+  ? procTree.createCpuSampler({ getPid: () => (backendProcess ? backendProcess.pid : null) })
+  : null;
+
 const hangWatchdog = createWatchdog({
   check: checkHealth,
   isActive: () => !shuttingDown && !retryInFlight && backendProcess !== null && readiness.getState().state === 'ready',
   onHung: recoverHungBackend,
+  isWorking: backendIsWorking,
+  onBusy: (count, reason) => {
+    // First time, then about once a minute: enough to explain a slow
+    // restart-free stretch without filling the log.
+    if (count === 1 || count % 4 === 0) {
+      console.error(`[ai-backend] not answering /health (${reason}) but still using CPU -- treating it as busy, not hung (${count})`);
+    }
+  },
 });
 
 // Append-only log of the backend's own output, capped at ~2 MB per launch
@@ -416,10 +455,24 @@ function prepareExecutable() {
   // a Windows PyInstaller build; the Linux binary was frozen via Docker and
   // copied in), so make sure it's set before spawning rather than assuming
   // packaging preserved it.
+  const exe = backendExePath();
+  // Already executable (the normal case for the .deb, which installs it
+  // root-owned under /opt/Catalase): nothing to do. Calling chmod anyway fails
+  // with EPERM for a user who doesn't own the file, which logged an alarming
+  // error on every launch for a binary that was perfectly fine.
   try {
-    fs.chmodSync(backendExePath(), 0o755);
+    fs.accessSync(exe, fs.constants.X_OK);
+    return;
+  } catch { /* missing or not executable: try to fix it below */ }
+  try {
+    fs.chmodSync(exe, 0o755);
   } catch (err) {
-    console.error('[ai-backend] could not chmod bundled binary:', err.message);
+    // An AppImage is mounted read-only, so chmod can only ever fail there: the
+    // fix is in the AppImage, not on the user's machine.
+    const fix = err.code === 'EROFS'
+      ? 'It is on a read-only filesystem (an AppImage mounts read-only), so the AppImage must be rebuilt with the backend marked executable.'
+      : 'Reinstalling Catalase, or running "sudo chmod 755" on that file, fixes it.';
+    console.error(`[ai-backend] ${exe} is not executable and could not be made executable (${err.message}). ${fix}`);
   }
 }
 
@@ -443,7 +496,9 @@ async function startBundledBackend() {
   }
   if (backendProcess) return; // already started
 
+  const portCheckStarted = Date.now();
   const portState = await reclaimStalePort();
+  console.log(`[ai-backend] port check took ${Date.now() - portCheckStarted} ms (${portState})`);
   if (portState === 'reuse') {
     backendToken.useTokenFile(); // it holds the token it wrote at its own startup, not ours
     // A healthy backend from a previous run (e.g. this app crashed and
@@ -474,6 +529,7 @@ async function startBundledBackend() {
 
   prepareExecutable();
   spawnBackendProcess();
+  console.log(`[ai-backend] spawned ${Math.round(process.uptime() * 1000)} ms after app start`);
   await awaitHealthyThenReady({ reason: 'cold-start' });
 }
 
@@ -593,15 +649,24 @@ function waitForExit(child, timeoutMs) {
 // server runs as its child. A plain child.kill() reaps only the bootloader and
 // leaves that child holding port 7432 -- the orphan that reclaimStalePort()
 // above exists to clean up on the *next* launch.
+// The Linux build is a onefile binary too, so it has the same launcher/server
+// split: its tree is read from /proc and every member is killed, children
+// first. (This used to signal only the launcher, on the belief that the Linux
+// binary was a plain executable.) NOT process.kill(-pid): negative-pid
+// signalling targets a process GROUP, and this child is spawned without
+// detached:true, so it shares Catalase's own group -- that call would kill the
+// app itself.
 function forceKillTree(child) {
   return new Promise((resolve) => {
     if (!child.pid) return resolve();
     if (process.platform !== 'win32') {
-      // NOT process.kill(-pid): negative-pid signalling targets a process
-      // GROUP, and this child is spawned without detached:true, so it shares
-      // Catalase's own group -- that call would kill the app itself. Signal
-      // just the child; on Linux the bundled binary is a plain executable, so
-      // there is no bootloader/child split to chase like there is on Windows.
+      let victims = [];
+      if (process.platform === 'linux') {
+        try { victims = procTree.descendantsOf(child.pid, procTree.snapshot()).reverse(); } catch { /* fall back to the launcher alone */ }
+      }
+      for (const pid of victims) {
+        try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+      }
       try { child.kill('SIGKILL'); } catch { /* already gone */ }
       return resolve();
     }
@@ -697,4 +762,4 @@ async function resumeAfterAbortedShutdown({ restart = retryBackendStart, getRead
   return result;
 }
 
-module.exports = { backendLogPath, removeMeiDirsIn, startBundledBackend, stopBundledBackend, resumeAfterAbortedShutdown, retryBackendStart, listeningPidsOnPort, listeningInodesOnPort };
+module.exports = { prepareExecutable, backendLogPath, removeMeiDirsIn, startBundledBackend, stopBundledBackend, resumeAfterAbortedShutdown, retryBackendStart, listeningPidsOnPort, listeningInodesOnPort };

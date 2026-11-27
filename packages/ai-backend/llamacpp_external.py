@@ -36,6 +36,48 @@ class ExternalLlamaCppError(RuntimeError):
     pass
 
 
+# Where a Python program lives relative to an install/venv folder, most
+# specific first. Both Windows and POSIX layouts, since the check is cheap.
+_INTERPRETER_NAMES = (
+    "python.exe", "python3.exe", "Scripts/python.exe", "bin/python3", "bin/python", "python3", "python",
+)
+
+
+def _find_interpreter_in(folder: Path) -> Path | None:
+    for name in _INTERPRETER_NAMES:
+        candidate = folder / name
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
+def resolve_interpreter_path(raw: str) -> tuple[str, str | None]:
+    """Turns what a user typed into the Python program to run.
+
+    `pip show llama-cpp-python` prints a *Location* that is a site-packages
+    FOLDER, and that is easy to paste here by mistake; Windows then answers
+    "Access is denied" when asked to run a folder. A file is used as-is. A
+    folder is searched (itself, then up to four parents) for python.exe /
+    python3, so site-packages, Lib, Scripts or the install folder all resolve
+    to the interpreter that owns them. Returns (path, note); note says what
+    was changed, for the UI to show. Surrounding quotes are stripped."""
+    cleaned = raw.strip().strip('"').strip("'").strip()
+    path = Path(cleaned)
+    try:
+        if path.is_file() or not path.is_dir():
+            return cleaned, None
+    except OSError:
+        return cleaned, None
+    for folder in [path, *list(path.parents)[:4]]:
+        found = _find_interpreter_in(folder)
+        if found is not None:
+            return str(found), f"'{cleaned}' is a folder, so the Python program that owns it was used: {found}"
+    return cleaned, None
+
+
 async def check_interpreter(interpreter_path: str) -> tuple[bool, str | None]:
     """Real verification, not a guess: actually spawns the interpreter and
     asks it to import llama_cpp, rather than just checking the path exists
@@ -44,6 +86,12 @@ async def check_interpreter(interpreter_path: str) -> tuple[bool, str | None]:
     Python at all"."""
     if not Path(interpreter_path).exists():
         return False, f"No file found at {interpreter_path}"
+    if Path(interpreter_path).is_dir():
+        return False, (
+            f"'{interpreter_path}' is a folder, not a Python program. Enter the full path to python.exe "
+            "(for example C:\\Users\\you\\AppData\\Local\\Programs\\Python\\Python312\\python.exe; "
+            "run `where python` in a terminal to find yours)."
+        )
     worker = str(Path(__file__).parent / "llamacpp_worker.py")
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -52,8 +100,15 @@ async def check_interpreter(interpreter_path: str) -> tuple[bool, str | None]:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        proc.stdin.write((json.dumps({"cmd": "check"}) + "\n").encode())
-        await proc.stdin.drain()
+        # A program that is not Python can exit before this write lands, which
+        # raises ConnectionResetError / BrokenPipeError here (a race: it depends
+        # on how fast the process dies). Same verdict as no reply: not a Python.
+        try:
+            proc.stdin.write((json.dumps({"cmd": "check"}) + "\n").encode())
+            await proc.stdin.drain()
+        except (OSError, ConnectionError):
+            proc.kill()
+            return False, f"'{interpreter_path}' does not behave like a Python interpreter (no valid response received)."
         line = await asyncio.wait_for(proc.stdout.readline(), timeout=15.0)
         # REAL BUG FOUND & FIXED: a non-Python executable (e.g. node.exe,
         # which fails to parse the worker script and exits almost
@@ -165,33 +220,70 @@ class ExternalLlamaCppClient:
     one it's talking to, only that llamacpp_client.get_available_client()
     returned something real."""
 
+    # Generous, but finite: a wedged worker must not freeze a chat forever.
+    LOAD_TIMEOUT = 600.0  # reading a multi-GB model from a slow disk
+    REPLY_TIMEOUT = 900.0  # no output at all for this long = stuck (long prompts on CPU are slow)
+    STDERR_TAIL_BYTES = 4000
+
     def __init__(self, interpreter_path: str) -> None:
         self.interpreter_path = interpreter_path
         self._proc: asyncio.subprocess.Process | None = None
         self._loaded_model_path: str | None = None
+        self._stderr_tail = b""
+        self._stderr_task: asyncio.Task | None = None
+
+    async def _drain_stderr(self, proc: asyncio.subprocess.Process) -> None:
+        """Reads the worker's stderr continuously. Left unread, a chatty native
+        library fills the OS pipe (a few KB to 64 KB) and the worker blocks on
+        its next log line while we wait for its reply: a silent deadlock. Only
+        the last few KB are kept, for error messages."""
+        try:
+            while True:
+                chunk = await proc.stderr.read(8192)
+                if not chunk:
+                    return
+                self._stderr_tail = (self._stderr_tail + chunk)[-self.STDERR_TAIL_BYTES :]
+        except Exception:
+            return
+
+    def _stderr_text(self) -> str:
+        return self._stderr_tail.decode(errors="replace").strip()[-500:]
 
     async def _ensure_worker(self) -> asyncio.subprocess.Process:
         if self._proc is not None and self._proc.returncode is None:
             return self._proc
         worker = str(Path(__file__).parent / "llamacpp_worker.py")
+        self._stderr_tail = b""
         self._proc = await asyncio.create_subprocess_exec(
             self.interpreter_path, worker,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=16 * 1024 * 1024,  # one JSON line can hold a whole reply
         )
+        self._stderr_task = asyncio.create_task(self._drain_stderr(self._proc))
         return self._proc
 
-    async def _send(self, req: dict) -> dict:
+    async def _readline(self, proc: asyncio.subprocess.Process, timeout: float, what: str) -> bytes:
+        """One stdout line, or a clear error (and a killed worker) if it never comes."""
+        try:
+            return await asyncio.wait_for(proc.stdout.readline(), timeout=timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            raise ExternalLlamaCppError(
+                f"The llama.cpp worker gave no response for {int(timeout)}s while {what}, so it was stopped. "
+                "The model may be too large for this machine; try a smaller one. "
+                f"Worker log: {self._stderr_text() or '(empty)'}"
+            ) from None
+
+    async def _send(self, req: dict, *, timeout: float | None = None) -> dict:
         proc = await self._ensure_worker()
         proc.stdin.write((json.dumps(req) + "\n").encode())
         await proc.stdin.drain()
-        line = await proc.stdout.readline()
+        line = await self._readline(proc, timeout or self.REPLY_TIMEOUT, f"running '{req.get('cmd')}'")
         if not line:
-            stderr = await proc.stderr.read()
-            raise ExternalLlamaCppError(
-                f"External llama.cpp worker exited unexpectedly. stderr: {stderr.decode(errors='replace')[:500]}"
-            )
+            await asyncio.sleep(0.05)  # let the drain task pick up the last of stderr
+            raise ExternalLlamaCppError(f"External llama.cpp worker exited unexpectedly. stderr: {self._stderr_text()}")
         return json.loads(line.decode())
 
     async def load(self, model_path: Path, *, n_gpu_layers: int | None = None, n_ctx: int = 4096) -> None:
@@ -200,7 +292,7 @@ class ExternalLlamaCppClient:
             "model_path": str(model_path),
             "n_gpu_layers": n_gpu_layers if n_gpu_layers is not None else -1,
             "n_ctx": n_ctx,
-        })
+        }, timeout=self.LOAD_TIMEOUT)
         if not result.get("ok"):
             raise ExternalLlamaCppError(result.get("error", "load failed"))
         self._loaded_model_path = str(model_path)
@@ -211,17 +303,18 @@ class ExternalLlamaCppClient:
             return None
         return result.get("quant")
 
-    async def stream_chat(self, *, message: str, max_tokens: int = 1024) -> AsyncIterator[str]:
+    async def stream_chat(self, *, message: str, max_tokens: int = 1024, chat: bool = False) -> AsyncIterator[str]:
         proc = await self._ensure_worker()
-        proc.stdin.write((json.dumps({"cmd": "stream_chat", "message": message, "max_tokens": max_tokens}) + "\n").encode())
+        request = {"cmd": "stream_chat", "message": message, "max_tokens": max_tokens}
+        if chat:
+            request["chat"] = True
+        proc.stdin.write((json.dumps(request) + "\n").encode())
         await proc.stdin.drain()
         while True:
-            line = await proc.stdout.readline()
+            line = await self._readline(proc, self.REPLY_TIMEOUT, "answering")
             if not line:
-                stderr = await proc.stderr.read()
-                raise ExternalLlamaCppError(
-                    f"External llama.cpp worker exited mid-stream. stderr: {stderr.decode(errors='replace')[:500]}"
-                )
+                await asyncio.sleep(0.05)
+                raise ExternalLlamaCppError(f"External llama.cpp worker exited mid-stream. stderr: {self._stderr_text()}")
             msg = json.loads(line.decode())
             if "token" in msg:
                 yield msg["token"]
@@ -229,6 +322,13 @@ class ExternalLlamaCppClient:
                 return
             elif not msg.get("ok", True):
                 raise ExternalLlamaCppError(msg.get("error", "stream_chat failed"))
+
+    async def complete(self, *, messages: list[dict], max_tokens: int = 2048) -> str:
+        """One non-streaming chat turn over a whole message history."""
+        result = await self._send({"cmd": "complete", "messages": messages, "max_tokens": max_tokens})
+        if not result.get("ok"):
+            raise ExternalLlamaCppError(result.get("error", "complete failed"))
+        return result.get("text", "")
 
     async def close(self) -> None:
         if self._proc is not None and self._proc.returncode is None:

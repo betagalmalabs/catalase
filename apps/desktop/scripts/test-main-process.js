@@ -22,17 +22,24 @@ fs.mkdirSync(USER_DATA);
 // Fake safeStorage: "encrypts" by prefixing, so anything without the prefix
 // fails to decrypt -- like a DPAPI blob from another Windows user, or a
 // libsecret blob read under Electron's basic_text fallback.
+const deprecated = (name) => () => { throw new Error(`safeStorage.${name} is deprecated in Electron: use the async API`); };
+const tick = () => new Promise((resolve) => setImmediate(resolve)); // lets concurrent callers interleave, as the real async API does
 const fakeSafeStorage = {
   available: true,
   backend: 'gnome_libsecret',
-  isEncryptionAvailable() { return this.available; },
-  encryptString: (s) => Buffer.from(`ENC:${s}`),
-  decryptString: (b) => {
+  isAsyncEncryptionAvailable() { return tick().then(() => this.available); },
+  encryptStringAsync: async (s) => { await tick(); return Buffer.from(`ENC:${s}`); },
+  decryptStringAsync: async (b) => {
+    await tick();
     const s = b.toString();
-    if (!s.startsWith('ENC:')) throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptString.');
-    return s.slice(4);
+    if (!s.startsWith('ENC:')) throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.');
+    return { shouldReEncrypt: false, result: s.slice(4) };
   },
   getSelectedStorageBackend() { return this.backend; },
+  // The synchronous API is deprecated and will be removed: nothing may call it.
+  isEncryptionAvailable: deprecated('isEncryptionAvailable'),
+  encryptString: deprecated('encryptString'),
+  decryptString: deprecated('decryptString'),
 };
 // One shared app object so tests can flip isPackaged (the updater reads it
 // at call time). A fake electron-updater records what the code asks of it.
@@ -88,11 +95,17 @@ function skip(name, why) {
 function withPlatform(platform, fn) {
   const original = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { value: platform });
+  const restore = () => Object.defineProperty(process, 'platform', original);
+  let result;
   try {
-    return fn();
-  } finally {
-    Object.defineProperty(process, 'platform', original);
+    result = fn();
+  } catch (err) {
+    restore();
+    throw err;
   }
+  if (result && typeof result.then === 'function') return result.finally(restore);
+  restore();
+  return result;
 }
 
 function findGit() {
@@ -331,37 +344,37 @@ function findGit() {
     fakeSafeStorage.backend = 'gnome_libsecret';
   };
 
-  await test('key store: save and read back, no temp file left', () => {
+  await test('key store: save and read back, no temp file left', async () => {
     reset();
-    store.setKey('openai', 'sk-test-1234567890');
-    assert.strictEqual(store.getKey('openai'), 'sk-test-1234567890');
+    await store.setKey('openai', 'sk-test-1234567890');
+    assert.strictEqual(await store.getKey('openai'), 'sk-test-1234567890');
     assert.ok(!fs.existsSync(`${keyFile}.tmp`));
   });
 
-  await test('key store: a file this keychain cannot decrypt is kept aside, and saving works again', () => {
+  await test('key store: a file this keychain cannot decrypt is kept aside, and saving works again', async () => {
     reset();
-    withPlatform('win32', () => {
+    await withPlatform('win32', async () => {
       fs.writeFileSync(keyFile, 'blob-from-another-windows-user');
-      const listed = store.listKeys();
+      const listed = await store.listKeys();
       assert.ok(Object.values(listed).every((k) => !k.configured));
       assert.strictEqual(asideCount(), 1);
-      store.setKey('anthropic', 'sk-ant-abcdefghijkl');
-      assert.strictEqual(store.getKey('anthropic'), 'sk-ant-abcdefghijkl');
+      await store.setKey('anthropic', 'sk-ant-abcdefghijkl');
+      assert.strictEqual(await store.getKey('anthropic'), 'sk-ant-abcdefghijkl');
     });
   });
 
   for (const [label, content] of [['null', 'null'], ['an array', '["k"]'], ['a string', '"k"'], ['truncated JSON', '{"openai":"sk-']]) {
-    await test(`key store: content that is ${label} is kept aside`, () => {
+    await test(`key store: content that is ${label} is kept aside`, async () => {
       reset();
       fs.writeFileSync(keyFile, `ENC:${content}`);
-      assert.ok(Object.values(store.listKeys()).every((k) => !k.configured));
+      assert.ok(Object.values(await store.listKeys()).every((k) => !k.configured));
       assert.strictEqual(asideCount(), 1);
     });
   }
 
-  await test('key store: a file that cannot be moved aside still lets the list load and a save replace it', () => {
+  await test('key store: a file that cannot be moved aside still lets the list load and a save replace it', async () => {
     reset();
-    withPlatform('win32', () => {
+    await withPlatform('win32', async () => {
       fs.writeFileSync(keyFile, 'blob-from-another-windows-user');
       const realRename = fs.renameSync;
       fs.renameSync = (from, to) => {
@@ -369,106 +382,106 @@ function findGit() {
         return realRename(from, to);
       };
       try {
-        store.listKeys();
+        await store.listKeys();
         assert.strictEqual(fs.readFileSync(keyFile, 'utf-8'), 'blob-from-another-windows-user');
-        store.setKey('openai', 'sk-test-0000000000');
+        await store.setKey('openai', 'sk-test-0000000000');
       } finally {
         fs.renameSync = realRename;
       }
-      assert.strictEqual(store.getKey('openai'), 'sk-test-0000000000');
+      assert.strictEqual(await store.getKey('openai'), 'sk-test-0000000000');
     });
   });
 
-  await test('key store (Linux): keyring unavailable leaves the file alone and blocks saving', () => {
+  await test('key store (Linux): keyring unavailable leaves the file alone and blocks saving', async () => {
     reset();
-    withPlatform('linux', () => {
-      store.setKey('openai', 'sk-test-keyring-1'); // saved under gnome_libsecret
+    await withPlatform('linux', async () => {
+      await store.setKey('openai', 'sk-test-keyring-1'); // saved under gnome_libsecret
       const saved = fs.readFileSync(keyFile);
       // Next session: no keyring, Electron falls back to basic_text, and the
       // libsecret blob no longer decrypts.
       fakeSafeStorage.backend = 'basic_text';
-      const realDecrypt = fakeSafeStorage.decryptString;
-      fakeSafeStorage.decryptString = () => { throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptString.'); };
+      const realDecrypt = fakeSafeStorage.decryptStringAsync;
+      fakeSafeStorage.decryptStringAsync = async () => { throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.'); };
       try {
-        assert.ok(Object.values(store.listKeys()).every((k) => !k.configured));
+        assert.ok(Object.values(await store.listKeys()).every((k) => !k.configured));
         assert.strictEqual(asideCount(), 0, 'the file must not be moved');
-        assert.throws(() => store.setKey('google', 'AIza-test'), /keyring \(gnome_libsecret\)/);
+        await assert.rejects(() => store.setKey('google', 'AIza-test'), /keyring \(gnome_libsecret\)/);
         assert.deepStrictEqual(fs.readFileSync(keyFile), saved, 'the saved keys must not be overwritten');
       } finally {
-        fakeSafeStorage.decryptString = realDecrypt;
+        fakeSafeStorage.decryptStringAsync = realDecrypt;
       }
       // Keyring back: the keys are there again.
       fakeSafeStorage.backend = 'gnome_libsecret';
-      assert.strictEqual(store.getKey('openai'), 'sk-test-keyring-1');
+      assert.strictEqual(await store.getKey('openai'), 'sk-test-keyring-1');
     });
   });
 
-  await test('key store (Linux): a file saved before the backend was recorded is still protected', () => {
+  await test('key store (Linux): a file saved before the backend was recorded is still protected', async () => {
     reset();
-    withPlatform('linux', () => {
+    await withPlatform('linux', async () => {
       fs.writeFileSync(keyFile, 'libsecret-blob-without-a-record');
       fakeSafeStorage.backend = 'basic_text';
-      store.listKeys();
+      await store.listKeys();
       assert.strictEqual(asideCount(), 0);
-      assert.throws(() => store.setKey('openai', 'sk-x'), /system keyring/);
+      await assert.rejects(() => store.setKey('openai', 'sk-x'), /system keyring/);
     });
   });
 
-  await test('key store (Linux): a genuinely bad file under the recorded keyring is still kept aside', () => {
+  await test('key store (Linux): a genuinely bad file under the recorded keyring is still kept aside', async () => {
     reset();
-    withPlatform('linux', () => {
-      store.setKey('openai', 'sk-test-keyring-2'); // records gnome_libsecret
+    await withPlatform('linux', async () => {
+      await store.setKey('openai', 'sk-test-keyring-2'); // records gnome_libsecret
       fs.writeFileSync(keyFile, 'corrupted');
-      store.listKeys();
+      await store.listKeys();
       assert.strictEqual(asideCount(), 1);
     });
   });
 
-  await test('key store: keychain unavailable is still an error and leaves the file alone', () => {
+  await test('key store: keychain unavailable is still an error and leaves the file alone', async () => {
     reset();
-    store.setKey('openai', 'sk-test-3333333333');
+    await store.setKey('openai', 'sk-test-3333333333');
     fakeSafeStorage.available = false;
-    assert.throws(() => store.listKeys(), /not available/);
+    await assert.rejects(() => store.listKeys(), /not available/);
     assert.strictEqual(asideCount(), 0);
     fakeSafeStorage.available = true;
-    assert.strictEqual(store.getKey('openai'), 'sk-test-3333333333');
+    assert.strictEqual(await store.getKey('openai'), 'sk-test-3333333333');
   });
 
-  await test('key store (Linux): "Replace saved keys" keeps the old file and saves', () => {
+  await test('key store (Linux): "Replace saved keys" keeps the old file and saves', async () => {
     reset();
-    withPlatform('linux', () => {
-      store.setKey('openai', 'sk-test-keyring-4'); // saved under gnome_libsecret
+    await withPlatform('linux', async () => {
+      await store.setKey('openai', 'sk-test-keyring-4'); // saved under gnome_libsecret
       const saved = fs.readFileSync(keyFile);
       fakeSafeStorage.backend = 'kwallet5'; // moved to KDE for good
-      const realDecrypt = fakeSafeStorage.decryptString;
-      fakeSafeStorage.decryptString = (b) => {
-        if (b.equals(saved)) throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptString.');
+      const realDecrypt = fakeSafeStorage.decryptStringAsync;
+      fakeSafeStorage.decryptStringAsync = async (b) => {
+        if (b.equals(saved)) throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.');
         return realDecrypt(b);
       };
       try {
         let blocked;
         try {
-          store.setKey('google', 'AIza-test');
+          await store.setKey('google', 'AIza-test');
         } catch (err) {
           blocked = err;
         }
         assert.strictEqual(blocked && blocked.code, store.KEYRING_UNAVAILABLE);
         assert.match(blocked.message, /Replace saved keys/);
-        store.setKey('google', 'AIza-test', { replaceUnreadable: true });
-        assert.strictEqual(store.getKey('google'), 'AIza-test');
+        await store.setKey('google', 'AIza-test', { replaceUnreadable: true });
+        assert.strictEqual(await store.getKey('google'), 'AIza-test');
         const aside = fs.readdirSync(USER_DATA).filter((n) => n.startsWith('catalase-keys.enc.unreadable-'));
         assert.strictEqual(aside.length, 1);
         assert.deepStrictEqual(fs.readFileSync(path.join(USER_DATA, aside[0])), saved, 'the old keys must be kept');
         assert.strictEqual(fs.readFileSync(path.join(USER_DATA, 'catalase-keys.backend'), 'utf-8'), 'kwallet5');
       } finally {
-        fakeSafeStorage.decryptString = realDecrypt;
+        fakeSafeStorage.decryptStringAsync = realDecrypt;
       }
     });
   });
 
-  await test('key store (Linux): replace stops if the old file cannot be moved aside', () => {
+  await test('key store (Linux): replace stops if the old file cannot be moved aside', async () => {
     reset();
-    withPlatform('linux', () => {
+    await withPlatform('linux', async () => {
       fs.writeFileSync(keyFile, 'libsecret-blob');
       fakeSafeStorage.backend = 'basic_text';
       const realRename = fs.renameSync;
@@ -477,13 +490,96 @@ function findGit() {
         return realRename(from, to);
       };
       try {
-        assert.throws(() => store.setKey('openai', 'sk-x', { replaceUnreadable: true }), /nothing was changed/);
+        await assert.rejects(() => store.setKey('openai', 'sk-x', { replaceUnreadable: true }), /nothing was changed/);
       } finally {
         fs.renameSync = realRename;
       }
       assert.strictEqual(fs.readFileSync(keyFile, 'utf-8'), 'libsecret-blob');
     });
   });
+
+  await test('key store: saves made at the same time are all kept', async () => {
+    reset();
+    await Promise.all([
+      store.setKeyAccount('openai', { name: 'Personal', key: 'sk-one-1111111111' }),
+      store.setKeyAccount('openai', { name: 'Work', key: 'sk-two-2222222222' }),
+      store.setKeyAccount('google', { name: 'Default', key: 'AIza-three-333333' }),
+    ]);
+    const accounts = await store.listKeyAccounts();
+    assert.deepStrictEqual(accounts.openai.map((a) => a.name).sort(), ['Personal', 'Work']);
+    assert.strictEqual(accounts.google.length, 1);
+  });
+
+  await test('key store: one failed call does not block the ones after it', async () => {
+    reset();
+    await assert.rejects(() => store.setKeyAccount('nope', { name: 'x', key: 'y' }), /Unknown provider/);
+    await store.setKey('openai', 'sk-after-failure-1');
+    assert.strictEqual(await store.getKey('openai'), 'sk-after-failure-1');
+  });
+
+  // ---- aiBackend.js: making the bundled binary executable ------------------
+  {
+    const aiBackendMod = require('../main/aiBackend.js');
+    const resDir = path.join(TMP, 'resources');
+    const exeFile = path.join(resDir, 'ai-backend', 'ai-backend');
+    fs.mkdirSync(path.dirname(exeFile), { recursive: true });
+    const hadResourcesPath = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
+    process.resourcesPath = resDir;
+    let denial = () => Object.assign(new Error(`EPERM: operation not permitted, chmod '${exeFile}'`), { code: 'EPERM' });
+    // Runs prepareExecutable() with chmod failing as it does for a root-owned file; returns what it logged.
+    const runWithChmodDenied = () => {
+      const realChmod = fs.chmodSync;
+      const realError = console.error;
+      const logged = [];
+      let chmodCalls = 0;
+      fs.chmodSync = () => { chmodCalls++; throw denial(); };
+      console.error = (...args) => logged.push(args.join(' '));
+      try {
+        withPlatform('linux', () => aiBackendMod.prepareExecutable());
+      } finally {
+        fs.chmodSync = realChmod;
+        console.error = realError;
+      }
+      return { logged, chmodCalls };
+    };
+
+    await test('aiBackend: an already-executable binary is left alone, with no chmod and no error (root-owned .deb install)', () => {
+      fs.writeFileSync(exeFile, '#!/bin/sh\n', { mode: 0o755 });
+      fs.chmodSync(exeFile, 0o755);
+      const { logged, chmodCalls } = runWithChmodDenied();
+      assert.strictEqual(chmodCalls, 0);
+      assert.deepStrictEqual(logged, []);
+    });
+
+    await test('aiBackend: a binary that is not executable and cannot be fixed is reported with what to do', () => {
+      if (typeof process.getuid === 'function' && process.getuid() === 0) return; // root can execute anything it can read
+      fs.chmodSync(exeFile, 0o644);
+      const { logged, chmodCalls } = runWithChmodDenied();
+      assert.strictEqual(chmodCalls, 1);
+      assert.strictEqual(logged.length, 1);
+      assert.match(logged[0], /not executable/);
+      assert.match(logged[0], /Reinstalling/);
+    });
+
+    await test('aiBackend: on a read-only filesystem (AppImage) the message says the AppImage must be rebuilt, not to use sudo', () => {
+      if (typeof process.getuid === 'function' && process.getuid() === 0) return;
+      fs.chmodSync(exeFile, 0o644);
+      denial = () => Object.assign(new Error(`EROFS: read-only file system, chmod '${exeFile}'`), { code: 'EROFS' });
+      const { logged } = runWithChmodDenied();
+      assert.strictEqual(logged.length, 1);
+      assert.match(logged[0], /read-only/);
+      assert.match(logged[0], /AppImage must be rebuilt/);
+      assert.ok(!/sudo/.test(logged[0]));
+    });
+
+    await test('aiBackend: a binary that is not executable is fixed when chmod is allowed', () => {
+      fs.chmodSync(exeFile, 0o644);
+      withPlatform('linux', () => aiBackendMod.prepareExecutable());
+      fs.accessSync(exeFile, fs.constants.X_OK);
+    });
+
+    if (hadResourcesPath) Object.defineProperty(process, 'resourcesPath', hadResourcesPath); else delete process.resourcesPath;
+  }
 
   // ---- aiBackend.js: Linux /proc/net/tcp rows ----------------------------
   const { listeningInodesOnPort } = require('../main/aiBackend.js');
@@ -601,6 +697,11 @@ function findGit() {
     try { return fn(); } finally { if (prev === undefined) delete process.env[key]; else process.env[key] = prev; }
   };
 
+  // Official builds update from the gate; the feed URL comes from app-update.yml. Tests point at a fake one.
+  const updateAuth = require('../main/updateAuth.js');
+  updateAuth.configure({ feedUrl: 'https://gate.test/v1/updates' });
+  await updateAuth.init({});
+
   await test('updater: unsupported in dev, on a .deb, and off Windows/Linux; supported on win32 and AppImage', () => {
     fakeApp.isPackaged = false;
     assert.match(updater.unsupportedReason(), /development/);
@@ -627,6 +728,120 @@ function findGit() {
   });
 
   setPlatform('win32'); // held for the async tests below; restored after the block
+
+  // ---- activation for official updates ----
+  const authCalls = [];
+  const opened = [];
+  let authScript = [];
+  const timers = [];
+  updateAuth.configure({
+    openExternal: async (u) => { opened.push(u); },
+    setTimer: (fn) => { const t = { fn }; timers.push(t); return t; },
+    clearTimer: (t) => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); },
+    fetch: async (url, init) => {
+      authCalls.push({ url, body: init.body ? JSON.parse(init.body) : null, headers: init.headers });
+      const next = authScript.shift();
+      return { status: next.status, json: async () => next.body };
+    },
+  });
+  const reply = (status, body) => authScript.push({ status, body });
+  const tick = async () => { const t = timers.pop(); assert.ok(t, 'no poll timer is armed'); await t.fn(); await new Promise((r) => setImmediate(r)); };
+  const tokenOnDisk = () => { try { return fs.readFileSync(path.join(USER_DATA, 'update-auth.enc')); } catch { return null; } };
+  async function activateForTest(token = 'ctl_test_token_aaaaaaaaaaaaaaaaaaaa') {
+    reply(200, { device_code: 'dev1', user_code: 'BCDF-GHJK', verification_uri: 'https://gate.test/activate', verification_uri_complete: 'https://gate.test/activate?code=BCDF-GHJK', interval: 5, expires_in: 600 });
+    await updateAuth.activate();
+    reply(200, { token, email: 'a@example.com' });
+    await tick();
+  }
+
+  await test('activation: without a token an update check makes no request and asks to activate', async () => {
+    fakeApp.isPackaged = true;
+    updater.init({ onState: () => {} });
+    const before = fakeAutoUpdater.checks;
+    const r = await updater.checkForUpdates();
+    assert.strictEqual(r.status, 'needs-activation');
+    assert.match(r.message, /Activate updates/);
+    assert.strictEqual(fakeAutoUpdater.checks, before);
+    assert.strictEqual(updateAuth.authHeaders(), null);
+    updater.stop();
+  });
+
+  await test('activation: the device-code flow stores an encrypted token and opens the approval page', async () => {
+    authCalls.length = 0; opened.length = 0;
+    reply(200, { device_code: 'dev1', user_code: 'BCDF-GHJK', verification_uri: 'https://gate.test/activate', verification_uri_complete: 'https://gate.test/activate?code=BCDF-GHJK', interval: 5, expires_in: 600 });
+    const st = await updateAuth.activate();
+    assert.strictEqual(st.state, 'pending');
+    assert.strictEqual(st.userCode, 'BCDF-GHJK');
+    assert.deepStrictEqual(opened, ['https://gate.test/activate?code=BCDF-GHJK']);
+    assert.match(authCalls[0].body.install_id, /^[A-Za-z0-9-]{16,64}$/);
+    reply(400, { error: 'authorization_pending' }); await tick();
+    assert.strictEqual(updateAuth.getStatus().state, 'pending');
+    reply(400, { error: 'slow_down' }); await tick();
+    reply(200, { token: 'ctl_test_token_aaaaaaaaaaaaaaaaaaaa', email: 'a@example.com' }); await tick();
+    const st2 = updateAuth.getStatus();
+    assert.strictEqual(st2.state, 'active');
+    assert.strictEqual(st2.email, 'a@example.com');
+    assert.deepStrictEqual(updateAuth.authHeaders(), { Authorization: 'Bearer ctl_test_token_aaaaaaaaaaaaaaaaaaaa' });
+    const disk = tokenOnDisk();
+    assert.ok(disk && disk.toString().startsWith('ENC:'), 'the token file is encrypted');
+    assert.ok(!fs.readFileSync(path.join(USER_DATA, 'install-id'), 'utf8').includes('ctl_'));
+    assert.strictEqual(authCalls.at(-1).body.install_id, authCalls[0].body.install_id, 'the install id stays the same across polls');
+  });
+
+  await test('activation: the updater sends the token with the check', async () => {
+    updater.init({ onState: () => {} });
+    await updater.checkForUpdates();
+    assert.deepStrictEqual(fakeAutoUpdater.requestHeaders, { Authorization: 'Bearer ctl_test_token_aaaaaaaaaaaaaaaaaaaa' });
+    updater.stop();
+  });
+
+  await test('activation: a 401 from the gate clears the token and shows the activate state, quietly', async () => {
+    fakeAutoUpdater.emit('error', new Error('Cannot download "https://gate.test/v1/updates/alpha.yml", status 401: Unauthorized'));
+    const s2 = updater.getState();
+    assert.strictEqual(s2.status, 'needs-activation');
+    assert.strictEqual(updateAuth.hasToken(), false);
+    assert.strictEqual(tokenOnDisk(), null);
+    assert.match(updateAuth.getStatus().message, /no longer valid/);
+  });
+
+  await test('activation: install limit and expiry are reported, and a failed save writes nothing', async () => {
+    reply(200, { device_code: 'dev2', user_code: 'BCDF-GHJK', interval: 5, expires_in: 600, verification_uri: 'https://gate.test/activate' });
+    await updateAuth.activate();
+    reply(403, { error: 'install_limit', message: 'This account already has 5 activated installs.' }); await tick();
+    assert.strictEqual(updateAuth.getStatus().state, 'error');
+    assert.match(updateAuth.getStatus().message, /5 activated/);
+    fakeSafeStorage.available = false;
+    reply(200, { device_code: 'dev3', user_code: 'BCDF-GHJK', interval: 5, expires_in: 600, verification_uri: 'https://gate.test/activate' });
+    await updateAuth.activate();
+    reply(200, { token: 'ctl_never_stored_aaaaaaaaaaaaaaaaaa', email: 'a@example.com' }); await tick();
+    fakeSafeStorage.available = true;
+    assert.strictEqual(updateAuth.getStatus().state, 'error');
+    assert.strictEqual(tokenOnDisk(), null, 'a token is never written without a secure store');
+  });
+
+  await test('activation: a build without a feed (from source) shows no activation and reports why', async () => {
+    updateAuth.configure({ feedUrl: '' });
+    fakeApp.isPackaged = true;
+    assert.match(updater.unsupportedReason(), /made from source/);
+    assert.strictEqual(updateAuth.getStatus().gated, false);
+    const before = authCalls.length;
+    await updateAuth.activate();
+    assert.strictEqual(authCalls.length, before, 'no request to any server');
+    updateAuth.configure({ feedUrl: 'https://gate.test/v1/updates' });
+    fakeApp.isPackaged = false;
+  });
+
+  await test('activation: deactivating removes the token and asks the gate to free the slot', async () => {
+    await activateForTest();
+    authCalls.length = 0;
+    reply(200, { ok: true });
+    await updateAuth.deactivate();
+    assert.strictEqual(updateAuth.hasToken(), false);
+    assert.strictEqual(authCalls[0].url, 'https://gate.test/v1/tokens/self-revoke');
+    assert.strictEqual(authCalls[0].headers.Authorization, 'Bearer ctl_test_token_aaaaaaaaaaaaaaaaaaaa');
+    await activateForTest(); // the rest of the updater tests run activated
+    assert.strictEqual(updateAuth.getStatus().state, 'active');
+  });
   await test('updater: events drive the state machine, and nothing installs by itself', async () => {
     fakeApp.isPackaged = true;
     const seen = [];
@@ -1280,10 +1495,80 @@ function findGit() {
       for (let k = 0; k < 6; k++) await wd.tick();
       assert.deepStrictEqual(hung, []);
     });
+    await test('watchdog: a backend that is not answering but is using CPU is busy, not hung, until the busy limit', async () => {
+      const busyLog = [];
+      const { wd, hung } = mk([false], { isWorking: async () => true, busyThreshold: 5, onBusy: (n, why) => busyLog.push([n, why]) });
+      for (let k = 0; k < 4; k++) await wd.tick();
+      assert.deepStrictEqual(hung, [], 'busy for fewer ticks than the busy limit');
+      assert.strictEqual(busyLog.length, 4);
+      await wd.tick();
+      assert.strictEqual(hung.length, 1, 'a runaway that never answers is still recovered');
+    });
+    await test('watchdog: a backend that is not answering and is idle is recovered at the normal threshold', async () => {
+      const { wd, hung } = mk([false], { isWorking: async () => false, busyThreshold: 20 });
+      for (let k = 0; k < 3; k++) await wd.tick();
+      assert.strictEqual(hung.length, 1);
+    });
+    await test('watchdog: busy ticks do not add up toward the idle threshold, and an answer clears them', async () => {
+      let working = true;
+      const { wd, hung } = mk([false, false, false, true, false, false], { isWorking: async () => working, busyThreshold: 50 });
+      for (let k = 0; k < 3; k++) await wd.tick(); // busy x3
+      working = false;
+      await wd.tick(); // healthy: everything resets
+      await wd.tick(); await wd.tick(); // idle failures: 2 of 3
+      assert.deepStrictEqual(hung, []);
+    });
+    await test('watchdog: the reason for the last failed probe is passed to the recovery', async () => {
+      const seen = [];
+      const wd = require('../main/backendWatchdog.js').createWatchdog({
+        check: async () => ({ healthy: false, reason: 'no answer in 5000 ms' }),
+        onHung: async (n, details) => { seen.push(details); },
+        threshold: 2, setIntervalFn: () => ({}), clearIntervalFn: () => {},
+      });
+      await wd.tick(); await wd.tick();
+      assert.strictEqual(seen[0].reason, 'no answer in 5000 ms');
+    });
     await test('watchdog: does nothing while the backend is not supposed to be ready', async () => {
       const { wd, hung } = mk([false], { isActive: () => false });
       for (let k = 0; k < 6; k++) await wd.tick();
       assert.deepStrictEqual(hung, []);
+    });
+  }
+
+  // ---- procTree.js: the backend's process tree (/proc) ----
+  {
+    const pt = require('../main/procTree.js');
+    // "<pid> (<name>) S <ppid> <pgrp> <session> <tty> <tpgid> <flags> <minflt> <cminflt> <majflt> <cmajflt> <utime> <stime> ..."
+    const stat = (pid, name, ppid, utime, stime) => `${pid} (${name}) S ${ppid} ${pid} ${pid} 0 -1 4194304 1000 0 0 0 ${utime} ${stime} 0 0 20 0 1 0 100 1000 100`;
+    const fakeProc = (rows) => {
+      const files = new Map(rows.map(([pid, ...r]) => [`/proc/${pid}/stat`, stat(pid, ...r)]));
+      return { readdir: () => [...rows.map((r) => String(r[0])), 'net', 'self'], readFile: (f) => { if (!files.has(f)) throw new Error('ENOENT'); return files.get(f); } };
+    };
+
+    await test('procTree: a process name with spaces and brackets does not shift the fields', () => {
+      assert.deepStrictEqual(pt.parseStat(stat(42, 'my (odd) name', 7, 11, 4)), { pid: 42, ppid: 7, ticks: 15 });
+      assert.strictEqual(pt.parseStat('garbage'), null);
+    });
+
+    await test('procTree: descendants include grandchildren and exclude unrelated processes', () => {
+      const table = pt.snapshot(fakeProc([[10, 'launcher', 1, 0, 0], [11, 'server', 10, 50, 10], [12, 'worker', 11, 5, 0], [99, 'other', 1, 999, 999]]));
+      assert.deepStrictEqual(pt.descendantsOf(10, table), [11, 12]);
+      assert.strictEqual(pt.treeTicks(10, table), 65, 'the launcher, server and worker, not the unrelated process');
+      assert.strictEqual(pt.treeTicks(404, table), null);
+    });
+
+    await test('procTree: CPU sampler sees a busy server behind an idle launcher, and idleness', async () => {
+      let rows = [[10, 'launcher', 1, 0, 0], [11, 'server', 10, 100, 0]];
+      let pid = 10;
+      const isWorking = pt.createCpuSampler({ getPid: () => pid, take: () => pt.snapshot(fakeProc(rows)) });
+      assert.strictEqual(await isWorking(), false, 'the first sample has nothing to compare with');
+      rows = [[10, 'launcher', 1, 0, 0], [11, 'server', 10, 400, 50]]; // +3.5 s of CPU, all in the child
+      assert.strictEqual(await isWorking(), true);
+      assert.strictEqual(await isWorking(), false, 'no further CPU used since the last sample');
+      rows = [[10, 'launcher', 1, 0, 0], [11, 'server', 10, 401, 50]]; // +0.01 s: idle noise
+      assert.strictEqual(await isWorking(), false);
+      pid = null;
+      assert.strictEqual(await isWorking(), false);
     });
   }
 

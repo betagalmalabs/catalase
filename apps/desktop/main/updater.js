@@ -1,9 +1,12 @@
-// Catalase — auto-updater (electron-updater against this project's GitHub
-// Releases; the repo and channel come from the "publish" block that
-// electron-builder bakes into the installed app as resources/app-update.yml).
+// Catalase — auto-updater (electron-updater against the Catalase update gate;
+// the feed URL and channel come from the "publish" block that electron-builder
+// bakes into the installed app as resources/app-update.yml). Official builds
+// are made with CATALASE_UPDATE_URL pointing at the gate, which answers only
+// requests that carry this install's token (main/updateAuth.js). A build from
+// source has no app-update.yml and no updates.
 //
 // Behaviour, deliberately conservative:
-//   * Windows installs (NSIS) and Linux AppImage only. A .deb cannot replace
+//   * Windows installs (NSIS) and Linux AppImage only. A .deb or .rpm cannot replace
 //     itself without root, and a development run has no installer to update.
 //   * Checks 30 s after launch and then every 6 h, but only while the
 //     "Check for updates automatically" preference is on (read at fire time,
@@ -16,16 +19,19 @@
 //     terminals, language servers and the bundled ai-backend. Windows cannot
 //     overwrite resources\ai-backend\ai-backend.exe while it runs, and the
 //     NSIS silent update would fail on the locked file.
-//   * While the source repo is private the release feed is not publicly
-//     readable, so checks end in a quiet "no published release found" state
-//     instead of an error dialog. Nothing here ever shows a modal.
+//   * An install that has not been activated (no token) makes no network
+//     request: it shows a quiet "activate to receive updates" state. A 401/403
+//     from the gate (revoked token, suspended account) clears the token and
+//     shows the same state. A missing feed (404) ends in "no published release
+//     found". Nothing here ever shows a modal.
 //
 // electron-updater is required lazily: it touches electron's app object on
-// load, and a dev run or the .deb never needs it.
+// load, and a dev run or a .deb/.rpm install never needs it.
 const { app } = require('electron');
 const preferencesStore = require('./preferencesStore.js');
 const { resolveChannel } = require('./releaseChannel.js');
 const { appendError } = require('./errorLog.js');
+const updateAuth = require('./updateAuth.js');
 
 const FIRST_CHECK_DELAY_MS = 30 * 1000;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -43,7 +49,8 @@ let lastLoggedError = null;
 const INSTALL_WATCHDOG_MS = 30 * 1000;
 // A teardown that hangs must not leave the button disabled for good.
 const PREPARE_TIMEOUT_MS = 20 * 1000;
-const INSTALL_FAILED_MESSAGE = 'The update could not be installed. Catalase is still running, but open terminals were closed. Try again, or download the new version from the releases page.';
+const INSTALL_FAILED_MESSAGE = 'The update could not be installed. Catalase is still running, but open terminals were closed. Try again, or download the new version from catalase.dev.';
+const NEEDS_ACTIVATION_MESSAGE = 'Activate updates to receive new versions.';
 
 // A quit that has begun (before-quit fired after teardown) can still take a
 // while: a window may be slow to close. The watchdog waits that out, up to
@@ -67,14 +74,15 @@ let state = { status: 'idle', version: null, percent: null, message: null, check
 
 function unsupportedReason() {
   if (!app.isPackaged) return 'Updates only work in the installed app, not in a development run.';
+  if (!updateAuth.isGated()) return 'This build was made from source and has no update server. Official builds update from catalase.dev.';
   // The portable exe extracts to a temp folder on every launch, so there is
   // no install to replace. electron-builder sets this variable for it.
-  if (process.env.PORTABLE_EXECUTABLE_FILE) return 'The portable build does not update itself. Download the next release instead.';
+  if (process.env.PORTABLE_EXECUTABLE_FILE) return 'The portable build does not update itself. Download the next release from catalase.dev instead.';
   if (process.platform === 'win32') return null;
   if (process.platform === 'linux') {
     return process.env.APPIMAGE
       ? null
-      : 'Automatic updates on Linux need the AppImage build. For the .deb, download the new version from the releases page.';
+      : 'Automatic updates on Linux need the AppImage build. For the .deb or .rpm, download the new version from catalase.dev.';
   }
   return 'Automatic updates are not available on this platform yet.';
 }
@@ -101,11 +109,12 @@ function autoCheckEnabled() {
 // for the UI.
 function friendlyMessage(err) {
   const raw = String((err && err.message) || err || '');
+  if (/\b40[13]\b/.test(raw) && !/\b404\b/.test(raw)) return NEEDS_ACTIVATION_MESSAGE;
   if (/\b404\b|not found|cannot find (latest|alpha|beta)|no published release/i.test(raw)) {
     return 'No published release was found yet.';
   }
   if (/ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|net::ERR_|getaddrinfo|network/i.test(raw)) {
-    return 'Could not reach GitHub. Check your internet connection.';
+    return 'Could not reach the update server. Check your internet connection.';
   }
   if (/sha512|checksum|signature|publisher/i.test(raw)) {
     return 'The downloaded update failed verification and was discarded.';
@@ -122,6 +131,11 @@ function handleError(err) {
   // Checks are skipped while an update is downloaded, so an error now can only
   // come from an install attempt. Don't let it replace "Restart to update".
   if (state.status === 'downloaded') return;
+  if (/\b40[13]\b/.test(raw) && !/\b404\b/.test(raw)) {
+    updateAuth.onAuthRejected(); // revoked, suspended or deleted: forget the token
+    setState({ status: 'needs-activation', message: NEEDS_ACTIVATION_MESSAGE, percent: null, checkedAt: Date.now() });
+    return;
+  }
   setState({ status: 'error', message: friendlyMessage(err), percent: null, checkedAt: Date.now() });
 }
 
@@ -164,9 +178,17 @@ async function checkForUpdates() {
     return state;
   }
   if (BUSY.has(state.status)) return state;
+  await updateAuth.ready(); // the saved token is read asynchronously at startup
+  const headers = updateAuth.authHeaders();
+  if (!headers) {
+    // Not activated: no request is made, so the gate sees no anonymous traffic.
+    setState({ status: 'needs-activation', message: NEEDS_ACTIVATION_MESSAGE, percent: null });
+    return state;
+  }
   try {
     const u = ensureUpdater();
     applyChannel(u);
+    u.requestHeaders = headers; // sent with the feed request and the installer download
     await u.checkForUpdates();
   } catch (err) {
     handleError(err); // electron-updater also emits 'error'; handleError is idempotent
