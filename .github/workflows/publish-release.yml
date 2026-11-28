@@ -1,0 +1,46 @@
+name: Publish release to R2
+on:
+  release:
+    types: [published]            # runs when you publish a GitHub Release
+  workflow_dispatch:
+    inputs:
+      tag: { description: "Tag to publish", required: true }
+
+permissions:
+  contents: read
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    environment: release          # optional approval gate
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      AWS_ACCESS_KEY_ID:     ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      # AWS CLI v2 adds checksum headers R2 may reject; only send them when required
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      BUCKET: ${{ vars.R2_BUCKET }}
+    steps:
+      - name: Download release assets
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir dist
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist
+          ls -lh dist
+      - name: Checksums
+        run: cd dist && sha256sum * | grep -v SHA256SUMS > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Upload to R2
+        run: |
+          for f in dist/*; do
+            aws s3 cp "$f" "s3://$BUCKET/releases/$TAG/$(basename "$f")" --endpoint-url "$ENDPOINT"
+          done
+      - name: Write latest.json
+        run: |
+          printf '{"tag":"%s","published":"%s"}\n' "$TAG" "$(date -u +%FT%TZ)" > latest.json
+          aws s3 cp latest.json "s3://$BUCKET/releases/latest.json" --endpoint-url "$ENDPOINT" \
+            --cache-control "no-cache" --content-type application/json
+      - name: Verify
+        run: aws s3 ls "s3://$BUCKET/releases/$TAG/" --endpoint-url "$ENDPOINT" --human-readable
