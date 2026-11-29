@@ -1,7 +1,8 @@
 # Releasing Catalase
 
-One tag produces one build, published to the private download gate (R2) and a notes-only GitHub draft.
-Official installers and updates are for registered users; the source stays open.
+One tag produces one build, published to the private download gate (R2) and a GitHub draft that carries the release notes and
+checksums only. Official installers and updates are for registered users, who download them from
+[catalase.dev/download.html](https://catalase.dev/download.html); the source stays open.
 
 ## Version numbers
 
@@ -25,9 +26,10 @@ To bump: edit the three values, then tag and push:
 `.github/workflows/release.yml`: version check and tests, Windows installer,
 Linux AppImage + deb + rpm (with a live `/health` check of the packaged backend),
 then **publishes to the gate** (`release/publish-r2.sh`: installers and
-blockmaps first, update feeds last) and drafts a GitHub release with notes
-and `SHA256SUMS.txt` only. Installers are never attached to GitHub: a public
-asset would bypass the gate. An alpha publishes straight away; beta, rc and
+blockmaps first, update feeds last) and drafts a GitHub release that carries the release notes
+(`release/RELEASE_NOTES_<version>.md`, required: the job fails without it) and `SHA256SUMS.txt` only. Releases are
+gated, so installers are never attached to GitHub: a public asset would bypass the gate, and the job fails if anything
+else is about to be attached. An alpha publishes straight away; beta, rc and
 stable wait for approval (the `gate-release` environment).
 
 ### UI-level E2E (Playwright)
@@ -52,7 +54,7 @@ use the `Catalase E2E` workflow in the test repo (manual trigger).
 
 ## Publishing
 
-1. Download the new `.exe` from the gate's download page, install it on a
+1. Download the new `.exe` from the [download page](https://catalase.dev/download.html) (registered users), install it on a
    clean Windows VM and run it. (An alpha is already live for registered
    users once the `gate` job finishes, so smoke-test alphas right after the tag.)
 2. To test an update: install the previous release and activate updates
@@ -91,10 +93,14 @@ app's back.
 
 - Official builds read their feed from the gate (`CATALASE_UPDATE_URL`, set in
   CI from the variable `CATALASE_GATE_URL`) with a per-install token the user
-  activated; no secret is baked into the app. A build without that variable has
-  no feed. The repo can be public without exposing installers.
+  activated; no secret is baked into the app. The URL is checked by
+  `apps/desktop/scripts/gatedUpdateUrl.js` (https, path `/v1/updates`, never GitHub or a public bucket), and the
+  release workflow sets `CATALASE_REQUIRE_GATE=1`, so an official build fails if the gate is not configured. A
+  build from source, without that variable, has no feed. The repo can be public without exposing installers.
 - One-time setup of the gate and the CI variables, secrets and environments:
   `services/gate/README.md` in the website repo (Catalase-Website). Design: `release/GATED-DISTRIBUTION.md`.
+  The gate is a Cloudflare Worker that streams the files from the private bucket; its database lives on the same
+  server as the catalase.dev web server.
 - Never attach installers to the GitHub release, never upload them as Actions
   artifacts (the workflow stages them in the private bucket instead) and never
   make the bucket public: each would bypass the gate. After the first release,

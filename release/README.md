@@ -8,13 +8,13 @@
 **SHA-256:** `489f8916797764dce595c625edf9c9c5b5ebe5adcd60afee63924349b39d31ad`
 
 A fresh copy of the Windows installer is kept in this folder alongside the checksums;
-registered users also download it from the gate ([gate.catalase.dev](https://gate.catalase.dev)).
+registered users download it from the [download page](https://catalase.dev/download.html).
 
 ---
 
 ## Install
 
-1. Download `Catalase-Setup-1.0.0-alpha.6.exe`
+1. Download `Catalase-Setup-1.0.0-alpha.6.exe` from the [download page](https://catalase.dev/download.html) (free registration)
 2. Verify the checksum against `SHA256SUMS.txt`
 3. Run the installer — it places Catalase in `%LOCALAPPDATA%\Programs\Catalase`
 4. On first launch, Ollama must be running (`ollama serve`) with at least one model pulled

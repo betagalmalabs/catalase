@@ -40,7 +40,7 @@ body:
     attributes:
       label: App version
       description: Shown in Settings > About.
-      placeholder: "1.0.0-alpha.1"
+      placeholder: "1.0.0-alpha.6"
     validations:
       required: true
   - type: dropdown

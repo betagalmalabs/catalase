@@ -4,7 +4,7 @@ Hybrid SemVer 2.0 + pre-release counter + build metadata, with one update feed p
 
 ```
 MAJOR.MINOR.PATCH[-CHANNEL.N][+BUILD]
-1.0.0-alpha.1+20261120.8bdf0a7
+1.0.0-alpha.6+20261120.8bdf0a7
 ```
 
 | Part | Rule |
@@ -37,7 +37,7 @@ installs on the buggy build. This is what happened with the 0.0.6-alpha rebuild 
 1. `apps/desktop/package.json` `version` (machine version, validated against the rule above)
 2. `packages/ai-backend/main.py` `BACKEND_VERSION`
 3. git tag `v<version>`
-4. `package.json` `releaseLabel` (display: `1.0.0-Alpha.1`) and `docs/INSTALLING.md` "Current release"
+4. `package.json` `releaseLabel` (display: `1.0.0-Alpha.6`) and `docs/INSTALLING.md` "Current release"
 
 ## Release folder layout
 

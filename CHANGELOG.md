@@ -4,7 +4,23 @@ Newest first. Each entry lists only what the project's release notes credit to t
 pre-1.0 and in alpha, so some entries are bug fixes rather than features. Version rules are in
 [release/VERSIONING.md](release/VERSIONING.md); known gaps are on [catalase.dev/limits.html](https://catalase.dev/limits.html).
 
-## 1.0.0-alpha.1 (2026-11-20)
+## 1.0.0-alpha.6 (2026-11-27)
+
+Current release. Supersedes 1.0.0-alpha.5 and every earlier alpha. Windows installer; Linux AppImage, `.deb` and `.rpm`.
+It includes everything from 1.0.0-alpha.1 (2026-11-20) through 1.0.0-alpha.5, listed below.
+
+### Fixed in 1.0.0-alpha.6
+
+- **The full Cloud (API Key) model list never appeared in the picker.** The backend served
+  all 30 models, but the renderer's `fetchModelCatalog()` returned the response wrapper instead
+  of its `.json` body, so the picker kept the five-entry starter list on every build. It now
+  unwraps the body like the other fetchers, and the whole catalogue, including the Claude
+  family, shows in the picker and the `/model` list.
+- **The picker's row icons are explained.** A legend line ("needs an API key in Settings",
+  "needs separate credits") appears at the bottom of the picker whenever a locked or
+  credits-gated row is shown. The icons had no visible meaning before.
+- A new sweep check (T18) asserts that the chat picker's Cloud group fills beyond the starter
+  rows, and T17 no longer fails on OpenRouter's auto-router, which legitimately has no context window.
 
 ### Local models and model selection
 
@@ -58,10 +74,8 @@ pre-1.0 and in alpha, so some entries are bug fixes rather than features. Versio
   and the backend refuses the install even if asked to force it.
 
 
-Current release. First 1.0.0 alpha. Windows installer; Linux AppImage, `.deb` and `.rpm`.
-
 ### Changed
-- Version reset to 1.0.0-alpha.1 (display label 1.0.0-Alpha.1). The `.deb` now ships the AI backend and a full set of icon sizes.
+- Version reset to the 1.0.0 line at 1.0.0-alpha.1; this release is 1.0.0-alpha.6 (display label 1.0.0-Alpha.6). The `.deb` now ships the AI backend and a full set of icon sizes.
 - Settings now opens with only "Stay updated" and "About" expanded and the other sections collapsed. Sections you open or close are remembered.
 
 ### Fixed (found testing on Ubuntu 26.04)
@@ -156,5 +170,5 @@ Superseded builds, not published for download. Notes recorded for this range:
 
 ## Updating
 
-The Windows installer and the Linux AppImage can update themselves. A `.deb` package cannot; reinstall a
+The Windows installer and the Linux AppImage can update themselves. The `.deb` and `.rpm` packages cannot; install a
 newer one to upgrade.

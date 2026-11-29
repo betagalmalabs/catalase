@@ -46,7 +46,7 @@ cd apps/desktop && CI=true npm run test:smoke                   # real Electron 
 ```
 
 The one-off area sweeps (`sweep-<Area>-<scenario>.js`) that used to live in
-`apps/desktop/scripts/` were archived before 1.0.0-alpha.1 and can still be
+`apps/desktop/scripts/` were archived before 1.0.0-alpha.6 and can still be
 read in git history. End-to-end coverage now comes from the black-box Playwright
 suite that the release workflow runs against the built installer (see
 `docs/RELEASING.md`).

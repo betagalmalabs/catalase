@@ -65,6 +65,10 @@ const { channelOf } = require('./main/releaseChannel.js');
 const buildChannel = channelOf(require('./package.json').version);
 const updateChannel = buildChannel === 'stable' ? 'latest' : buildChannel;
 
+// The gate's update URL, validated (null for a source build). Throws on a URL that is not the gate.
+const { gatedUpdateUrl } = require('./scripts/gatedUpdateUrl.js');
+const gatedUrl = gatedUpdateUrl(process.env.CATALASE_UPDATE_URL, { require: process.env.CATALASE_REQUIRE_GATE === '1' });
+
 // Electron version the Linux installers are built with. The Windows build
 // keeps using whatever package.json / package-lock.json resolve (45.0.0),
 // because one lockfile can hold only one version of `electron`.
@@ -134,21 +138,22 @@ module.exports = {
   // Fails the build if the AI backend was not copied in (see the script).
   afterPack: './scripts/verify-backend-bundled.js',
 
-  // Where installed copies look for updates. OFFICIAL builds set
-  // CATALASE_UPDATE_URL to the gate (https://<gate>/v1/updates, see
-  // the website repo's services/gate and release/GATED-DISTRIBUTION.md): the gate answers only
-  // requests that carry the per-install token the user activated, so the URL
-  // is safe to bake in and no secret goes into the app. A build without it
-  // (building from source) has no update feed at all and never contacts a
-  // server. For a local end-to-end test, point it at a staging gate or a
-  // local mock; never at a URL that serves installers without authentication.
+  // Where installed copies look for updates: the gate, and only the gate. Releases are gated, so the update URL
+  // is the gate's (https://<gate>/v1/updates, the Cloudflare Worker in the website repo's services/gate; see
+  // release/GATED-DISTRIBUTION.md). It answers only requests that carry the per-install token the user
+  // activated, so the URL is safe to bake in and no secret goes into the app.
+  //   * CATALASE_UPDATE_URL is checked by scripts/gatedUpdateUrl.js: https, path /v1/updates, and never a host
+  //     that serves files without the gate (GitHub, public buckets, CDNs).
+  //   * CATALASE_REQUIRE_GATE=1 (the release workflow sets it) makes a missing URL a build error, so an official
+  //     build cannot go out without its gate.
+  //   * A build with neither (building from source) has no update feed at all and never contacts a server.
+  //   * For a local end-to-end test, point CATALASE_UPDATE_URL at http://localhost:<port>/v1/updates (a staging
+  //     gate or a mock); the check allows that outside CI.
   // The feed file must be named for the channel the updater asks for.
   // main/updater.js sets u.channel from the build's own version, so an
   // -alpha.N build requests alpha.yml; without this the build emits
   // latest.yml and every alpha update check 404s.
-  publish: process.env.CATALASE_UPDATE_URL
-    ? [{ provider: 'generic', url: process.env.CATALASE_UPDATE_URL, channel: updateChannel }]
-    : null,
+  publish: gatedUrl ? [{ provider: 'generic', url: gatedUrl, channel: updateChannel }] : null,
 
   win: {
     target: [{ target: 'nsis', arch: ['x64'] }],

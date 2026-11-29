@@ -5,11 +5,11 @@
 
 # Catalase
 
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![release](https://img.shields.io/endpoint?url=https%3A%2F%2Fgate.catalase.dev%2Fversion.json)](https://gate.catalase.dev/downloads) [![CI](https://img.shields.io/github/actions/workflow/status/betagalmalabs/catalase/ci.yml?branch=main&event=push&label=CI)](https://github.com/betagalmalabs/catalase/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![release](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgate.catalase.dev%2Fversion.json&query=%24.version&label=release)](https://catalase.dev/download.html) [![CI](https://img.shields.io/github/actions/workflow/status/betagalmalabs/catalase/ci.yml?branch=main&event=push&label=CI)](https://github.com/betagalmalabs/catalase/actions/workflows/ci.yml)
 
 An AI code editor that runs models on your machine by default, and uses a cloud model only when you tell it to.
 
-Website, user guide and downloads: **[catalase.dev](https://catalase.dev)**
+Website and user guide: **[catalase.dev](https://catalase.dev)**. Downloads: **[catalase.dev/download.html](https://catalase.dev/download.html)**
 
 - **Local-first.** Autocomplete runs against Ollama on localhost, and chat runs against Ollama or llama.cpp. Inline completion never touches a cloud provider: that code path has no network client for one.
 - **Use the subscription you already pay for.** Claude Pro/Max, GLM Coding Plan, Copilot, ChatGPT Plus, Gemini, Qwen, Amazon Q, opencode.
@@ -39,7 +39,7 @@ A VS Code extension in `apps/vscode-extension` brings the same chat to VS Code.
 
 ## Install
 
-Official installers and updates are free for registered users: register with your name and email at [gate.catalase.dev](https://gate.catalase.dev), then download from there. Running Catalase needs no account, and building it from source needs no registration at all (see [Build from source](#build-from-source)).
+Download the official installers from the **[download page](https://catalase.dev/download.html)**. They and their updates are free for registered users: register with your name and email there. **There is no account to run Catalase; registration is for official downloads and updates.** Building it from source needs no registration at all (see [Build from source](#build-from-source)).
 
 | Platform | File |
 |---|---|
@@ -50,7 +50,7 @@ Official installers and updates are free for registered users: register with you
 
 There is no macOS download yet. A macOS build script exists and has been run on Apple Silicon (arm64) by the maintainer, but macOS builds are not released or signed; to use Catalase on a Mac today, [build from source](#build-from-source).
 
-**The "unknown publisher" warning is expected.** Catalase is not code-signed. On Windows, SmartScreen shows a warning: choose *More info*, then *Run anyway*. On Linux you may see an unverified-source warning. Download only from the Releases page and compare the file's SHA-256 with the checksum published there. If that trade-off does not suit your environment, build from source.
+**The "unknown publisher" warning is expected.** Catalase is not code-signed. On Windows, SmartScreen shows a warning: choose *More info*, then *Run anyway*. On Linux you may see an unverified-source warning. Download only from the [download page](https://catalase.dev/download.html) and compare the file's SHA-256 with the `SHA256SUMS.txt` attached to the matching GitHub release (releases carry the release notes and checksums only; the installers are not attached). If that trade-off does not suit your environment, build from source.
 
 ### Installing on Linux
 

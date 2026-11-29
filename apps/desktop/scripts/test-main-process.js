@@ -1305,6 +1305,29 @@ function findGit() {
       fs.writeFileSync(path.join(root, 'docs', 'INSTALLING.md'), guide);
     };
 
+    await test('gated update URL: only the gate is accepted, and an official build needs one', async () => {
+      const { gatedUpdateUrl } = require('./gatedUpdateUrl.js');
+      assert.strictEqual(gatedUpdateUrl('https://gate.catalase.dev/v1/updates'), 'https://gate.catalase.dev/v1/updates');
+      assert.strictEqual(gatedUpdateUrl('https://gate.catalase.dev/v1/updates/'), 'https://gate.catalase.dev/v1/updates');
+      assert.strictEqual(gatedUpdateUrl(''), null, 'a source build has no feed');
+      assert.strictEqual(gatedUpdateUrl(undefined), null);
+      assert.throws(() => gatedUpdateUrl('', { require: true }), /CATALASE_REQUIRE_GATE/);
+      for (const bad of [
+        'https://github.com/betagalmalabs/catalase/releases/download/v1',
+        'https://objects.githubusercontent.com/x/v1/updates',
+        'https://pub-abc.r2.dev/v1/updates',
+        'https://acct.r2.cloudflarestorage.com/bucket/v1/updates',
+        'https://bucket.s3.amazonaws.com/v1/updates',
+        'http://gate.catalase.dev/v1/updates',
+        'https://user:pw@gate.catalase.dev/v1/updates',
+        'https://gate.catalase.dev/v1/updates?token=x',
+        'https://gate.catalase.dev/files',
+        'not a url',
+      ]) assert.throws(() => gatedUpdateUrl(bad), /CATALASE_UPDATE_URL/, bad);
+      assert.strictEqual(gatedUpdateUrl('http://localhost:8799/v1/updates'), 'http://localhost:8799/v1/updates', 'a local mock is allowed outside CI');
+      assert.throws(() => gatedUpdateUrl('http://localhost:8799/v1/updates', { require: true }), /local server/);
+    });
+
     await test('release channel: parsing, channel of a build, and the user override', async () => {
       const rc = require('../main/releaseChannel.js');
       assert.strictEqual(rc.channelOf('0.0.6-alpha.2'), 'alpha');

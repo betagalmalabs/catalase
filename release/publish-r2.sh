@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Publishes a built release to the private R2 bucket behind the gate (Catalase-Website repo, services/gate). CI runs it; you can too.
 #
-#   release/publish-r2.sh --dir <artifacts> --label 1.0.0-Alpha.1 [--dry-run]
+#   release/publish-r2.sh --dir <artifacts> --label 1.0.0-Alpha.6 [--version 1.0.0-alpha.6] [--dry-run]
 #
 # Needs the AWS CLI and these in the environment (R2 token limited to the one bucket):
 #   R2_ACCOUNT_ID  R2_BUCKET  AWS_ACCESS_KEY_ID  AWS_SECRET_ACCESS_KEY
@@ -13,22 +13,23 @@
 #   files/<name>              installers, blockmaps, checksums (long cache)
 #   feeds/<name>.yml          update feeds: alpha.yml, alpha-linux.yml, beta*.yml, latest*.yml (60 s cache)
 #   meta/downloads.json       what the gate's download page lists
-#   meta/version.json         Shields endpoint JSON, served publicly by the gate at /version.json
+#   meta/version.json         {"version":"1.0.0-alpha.6"} and nothing else, served publicly by the gate at /version.json
 set -euo pipefail
 
-DIR=""; LABEL=""; DRY=0
+DIR=""; LABEL=""; VERSION=""; DRY=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dir)   DIR="${2:?}"; shift 2 ;;
     --label) LABEL="${2:?}"; shift 2 ;;
+    --version) VERSION="${2:?}"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}"; exit 0 ;;
+    -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
 die() { echo "error: $*" >&2; exit 1; }
 [[ -d "$DIR" ]] || die "--dir must be the folder with the build artifacts"
-[[ -n "$LABEL" ]] || die "--label is required (the display name, for example 1.0.0-Alpha.1)"
+[[ -n "$LABEL" ]] || die "--label is required (the display name, for example 1.0.0-Alpha.6)"
 for v in R2_ACCOUNT_ID R2_BUCKET; do [[ -n "${!v:-}" ]] || die "$v is not set"; done
 if [[ $DRY -eq 0 ]]; then command -v aws >/dev/null || die "the AWS CLI is required"; for v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY; do [[ -n "${!v:-}" ]] || die "$v is not set"; done; fi
 
@@ -37,7 +38,7 @@ EP="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
 s3() { if [[ $DRY -eq 1 ]]; then echo "+ aws $*"; else aws --endpoint-url "$EP" "$@"; fi; }
 
 shopt -s nullglob nocaseglob
-FILES=("$DIR"/*.exe "$DIR"/*.AppImage "$DIR"/*.deb "$DIR"/*.blockmap "$DIR"/*.dmg "$DIR"/*.zip)
+FILES=("$DIR"/*.exe "$DIR"/*.AppImage "$DIR"/*.deb "$DIR"/*.rpm "$DIR"/*.blockmap "$DIR"/*.dmg "$DIR"/*.zip)
 FEEDS=(); for f in "$DIR"/*.yml; do [[ "$(basename "$f")" == builder-debug.yml ]] || FEEDS+=("$f"); done
 shopt -u nocaseglob
 [[ ${#FILES[@]} -gt 0 ]] || die "no installers in $DIR"
@@ -78,8 +79,10 @@ for f in "${FEEDS[@]}"; do
   s3 s3 cp "$f" "s3://$R2_BUCKET/feeds/$(basename "$f")" --content-type "text/yaml" --cache-control "private, max-age=60" --no-progress
 done
 
-echo "==> Badge JSON"
-case "$LABEL" in *-[Aa]lpha*) COLOR=orange ;; *-[Bb]eta*|*-[Rr]c*) COLOR=yellow ;; *) COLOR=blue ;; esac
-printf '{"schemaVersion":1,"label":"release","message":"%s","color":"%s"}\n' "$LABEL" "$COLOR" > "$TMP/version.json"
+echo "==> version.json (the version, nothing else)"
+# The version is the package.json version (1.0.0-alpha.6); the label is its display form (1.0.0-Alpha.6).
+VERSION="${VERSION:-$(printf '%s' "$LABEL" | tr 'A-Z' 'a-z')}"
+[[ "$VERSION" =~ ^[0-9A-Za-z.+-]{1,64}$ ]] || die "unsafe version: $VERSION"
+printf '{"version":"%s"}\n' "$VERSION" > "$TMP/version.json"
 s3 s3 cp "$TMP/version.json" "s3://$R2_BUCKET/meta/version.json" --content-type application/json --cache-control "max-age=300" --no-progress
 echo "Published $LABEL"

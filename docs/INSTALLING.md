@@ -3,13 +3,18 @@
 Current release: **1.0.0-Alpha.6**. Alpha software: expect rough edges, and
 please report them.
 
+Download every installer (Windows, AppImage, `.deb`, `.rpm`) from the
+[download page](https://catalase.dev/download.html).
+
 ## Windows
 
-1. Register (free) at [gate.catalase.dev](https://gate.catalase.dev): enter
+1. Go to the [download page](https://catalase.dev/download.html), choose Windows, and register (free): enter
    your name and email, agree, and open the link we email you. Then download
-   `Catalase-Setup-<version>.exe` from the downloads page.
+   `Catalase-Setup-<version>.exe`. Catalase needs no account to run;
+   registration is for official downloads and updates.
 2. Optional: compare its SHA-256 with `SHA256SUMS.txt` attached to the
    matching [GitHub release](https://github.com/betagalmalabs/catalase/releases)
+   (releases carry the release notes and checksums only, never the installers)
    (`certutil -hashfile Catalase-Setup-<version>.exe SHA256`).
 3. Run it. If Windows shows **"Windows protected your PC"**, click
    **More info**, then **Run anyway**.

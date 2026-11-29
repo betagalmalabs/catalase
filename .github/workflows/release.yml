@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 # One tag, one release. Push a tag that equals package.json's version
-# (for example v1.0.0-alpha.1) and this workflow:
+# (for example v1.0.0-alpha.6) and this workflow:
 #   1. checks the tag, package.json and the backend agree, and runs every
 #      gate in ci.yml (lint, backend tests, secret scan, extension build,
 #      desktop tests and the Electron smoke test)
@@ -18,9 +18,12 @@ on:
 #      last. Registered users download and update through the gate; nothing
 #      is public. An alpha publishes straight away (environment gate-alpha);
 #      beta, rc and stable wait for a reviewer (environment gate-release).
-#   5. drafts a GitHub release with notes and SHA256SUMS.txt only. Installers
-#      are deliberately NOT attached: a public release asset would bypass the
-#      gate. See release/GATED-DISTRIBUTION.md and docs/RELEASING.md.
+#   5. drafts a GitHub release that carries the release notes
+#      (release/RELEASE_NOTES_<version>.md) and SHA256SUMS.txt only. Releases
+#      are gated: installers are deliberately NOT attached, because a public
+#      release asset would bypass the gate, and the job fails if anything else
+#      is about to be attached. See release/GATED-DISTRIBUTION.md and
+#      docs/RELEASING.md.
 #
 # Needs the repository variable CATALASE_GATE_URL (the gate's origin), the
 # variables R2_ACCOUNT_ID and R2_BUCKET, and the secrets R2_ACCESS_KEY_ID and
@@ -50,6 +53,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       label: ${{ steps.meta.outputs.label }}
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -74,10 +78,12 @@ jobs:
         run: node scripts/check-contrast.js
       # The name people see (package.json "releaseLabel"), read once so the
       # release title and notes can never drift from it.
-      - name: Read the release label
+      - name: Read the release label and version
         id: meta
         working-directory: apps/desktop
-        run: echo "label=$(node -p "require('./package.json').releaseLabel")" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "label=$(node -p "require('./package.json').releaseLabel")" >> "$GITHUB_OUTPUT"
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Install
         working-directory: apps/desktop
         run: npm ci --ignore-scripts
@@ -131,6 +137,7 @@ jobs:
         working-directory: apps/desktop
         env:
           CATALASE_UPDATE_URL: ${{ vars.CATALASE_GATE_URL && format('{0}/v1/updates', vars.CATALASE_GATE_URL) || '' }}
+          CATALASE_REQUIRE_GATE: '1'
           CATALASE_AZURE_ENDPOINT: ${{ vars.CATALASE_AZURE_ENDPOINT }}
           CATALASE_AZURE_ACCOUNT: ${{ vars.CATALASE_AZURE_ACCOUNT }}
           CATALASE_AZURE_PROFILE: ${{ vars.CATALASE_AZURE_PROFILE }}
@@ -302,6 +309,7 @@ jobs:
         working-directory: apps/desktop
         env:
           CATALASE_UPDATE_URL: ${{ vars.CATALASE_GATE_URL && format('{0}/v1/updates', vars.CATALASE_GATE_URL) || '' }}
+          CATALASE_REQUIRE_GATE: '1'
         run: |
           npm ci
           npm run build-info
@@ -383,7 +391,7 @@ jobs:
           done
           ls -l artifacts
       - name: Publish (installers first, feeds last)
-        run: bash release/publish-r2.sh --dir artifacts --label "${{ needs.check.outputs.label }}"
+        run: bash release/publish-r2.sh --dir artifacts --label "${{ needs.check.outputs.label }}" --version "${{ needs.check.outputs.version }}"
       # The public GitHub release gets checksums only, as the one artifact that is safe to share.
       - name: Checksums for the GitHub release
         working-directory: artifacts
@@ -413,20 +421,41 @@ jobs:
         run: aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" s3 rm "s3://${R2_BUCKET}/staging/${GITHUB_RUN_ID}/" --recursive
 
   release:
-    name: Draft GitHub Release (notes only)
+    name: Draft GitHub Release (release notes and checksums only)
     needs: [check, ci, windows, linux, gate]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     if: startsWith(github.ref, 'refs/tags/')
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: checksums
           path: artifacts
 
+      # Releases are gated. The only files attached to the public GitHub release are the release notes and
+      # SHA256SUMS.txt. Installers are NEVER attached: a public release asset would bypass the gate. This step
+      # fails the release if anything else is about to be attached.
+      - name: Release notes and checksums only
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          NOTES="release/RELEASE_NOTES_${VERSION}.md"
+          test -f "$NOTES" || { echo "::error::$NOTES is missing. Write the release notes before tagging."; exit 1; }
+          cp "$NOTES" artifacts/RELEASE_NOTES.md
+          ls -l artifacts
+          for f in artifacts/*; do
+            case "$(basename "$f")" in
+              SHA256SUMS.txt|RELEASE_NOTES.md) ;;
+              *) echo "::error::$(basename "$f") must not be attached to a public release (releases are gated)."; exit 1 ;;
+            esac
+          done
+
       - uses: softprops/action-gh-release@v2
         with:
-          files: artifacts/SHA256SUMS.txt
+          files: |
+            artifacts/RELEASE_NOTES.md
+            artifacts/SHA256SUMS.txt
           name: Catalase ${{ needs.check.outputs.label }}
           draft: true
           # A version with a suffix (-alpha.N) is a prerelease; a plain
@@ -435,12 +464,12 @@ jobs:
           body: |
             ## Catalase ${{ needs.check.outputs.label }} (`${{ github.ref_name }}`)
 
-            Alpha software. Expect rough edges.
+            Alpha software. Expect rough edges. The release notes are attached as `RELEASE_NOTES.md`.
 
-            **Download:** official installers are for registered users (free).
-            Register and download at the gate's download page, linked from
-            catalase.dev. They are not attached to this release. Check a
-            download against `SHA256SUMS.txt` here.
+            **Download:** official installers are free for registered users and are
+            not attached to this release. Register and download from the
+            [download page](https://catalase.dev/download.html). Check a download
+            against the attached `SHA256SUMS.txt`.
 
             **Windows:** run `Catalase-Setup-*.exe`. If the build is unsigned,
             SmartScreen shows "Windows protected your PC": choose
