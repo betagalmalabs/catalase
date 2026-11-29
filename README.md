@@ -1,19 +1,28 @@
 <div align="center">
 
-<img src="docs/media/logo/icon-512.png" width="96" alt="Catalase logo" />
-</div>
+<img src="docs/media/logo/icon-512.png" width="220" alt="Catalase logo" />
 
 # Catalase
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE) [![release](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fgate.catalase.dev%2Fversion.json&query=%24.version&label=release)](https://catalase.dev/download.html) [![CI](https://img.shields.io/github/actions/workflow/status/betagalmalabs/catalase/ci.yml?branch=main&event=push&label=CI)](https://github.com/betagalmalabs/catalase/actions/workflows/ci.yml)
 
-An AI code editor that runs models on your machine by default, and uses a cloud model only when you tell it to.
+</div>
 
-Website and user guide: **[catalase.dev](https://catalase.dev)**. Downloads: **[catalase.dev/download.html](https://catalase.dev/download.html)**
+An AI code editor that runs models on your machine by default, and reaches a cloud model only when you tell it to.
 
-- **Local-first.** Autocomplete runs against Ollama on localhost, and chat runs against Ollama or llama.cpp. Inline completion never touches a cloud provider: that code path has no network client for one.
-- **Use the subscription you already pay for.** Claude Pro/Max, GLM Coding Plan, Copilot, ChatGPT Plus, Gemini, Qwen, Amazon Q, opencode.
-- **You see the cost.** A live meter and a hard session cap that switches to a local model instead of quietly spending more.
+Website and user guide: <a href="https://catalase.dev" target="_blank" rel="noopener">catalase.dev</a>. Downloads: <a href="https://catalase.dev/download.html" target="_blank" rel="noopener">catalase.dev/download.html</a>
+
+> **Note on links.** GitHub's README renderer strips `target="_blank"` for security, so links on this page open in the same tab. To keep the GitHub tab open, Ctrl/Cmd+click (or middle-click) any link, or read this README on <a href="https://catalase.dev" target="_blank" rel="noopener">catalase.dev</a> where links open in a new tab as intended.
+
+### Why Catalase
+
+- **One dropdown, every model — no config file to edit.** Switch between a local Ollama model, llama.cpp, a Claude Pro subscription, a GLM Coding Plan, a BYOK Anthropic / OpenAI / Google / Zhipu / Groq / xAI / OpenRouter key, or Amazon Q — all from the picker in the chat bar, or with `/model <name>` in chat. No `settings.json`, no backend restart, no shell env vars: pick it and keep typing.
+- **Local-first by design.** Autocomplete runs against Ollama on localhost; chat runs against Ollama or llama.cpp. The inline-completion code path has no network client wired to a cloud provider — it *cannot* leak, by construction.
+- **Keychain-sealed keys, never in a dotfile.** API keys are encrypted at rest with the OS keychain (Windows Credential Manager / macOS Keychain / Linux libsecret). The raw key never enters the renderer process or a config file on disk.
+- **Use the subscription you already pay for.** Claude Pro/Max, GLM Coding Plan, GitHub Copilot, ChatGPT Plus, Google AI Pro, Qwen, Amazon Q and opencode plans are driven through the vendor's own signed-in CLI — no second credential, no re-auth.
+- **A spend meter you can actually trust.** Live cost per token, a hard session cap, and an auto-fallback that silently switches to a local model instead of running up your bill. Flip Local-only mode and the backend refuses to call any cloud endpoint at all.
+- **Full agent loop, with an undo button.** Reads files, writes files, runs shell commands, under the permission level you pick. Every file write is one-click reversible.
+- **Marketplace that respects your RAM.** Each open-weights model is labelled "Recommended", "Will run, slower" or "Not enough RAM" based on *your* machine's live free memory — not a static table.
 
 Catalase is alpha software. Expect rough edges, and please report them.
 
@@ -39,7 +48,7 @@ A VS Code extension in `apps/vscode-extension` brings the same chat to VS Code.
 
 ## Install
 
-Download the official installers from the **[download page](https://catalase.dev/download.html)**. They and their updates are free for registered users: register with your name and email there. **There is no account to run Catalase; registration is for official downloads and updates.** Building it from source needs no registration at all (see [Build from source](#build-from-source)).
+Download the official installers from the <a href="https://catalase.dev/download.html" target="_blank" rel="noopener">download page</a>. They and their updates are free for registered users: register with your name and email there. **There is no account to run Catalase; registration is for official downloads and updates.** Building it from source needs no registration at all (see [Build from source](#build-from-source)).
 
 | Platform | File |
 |---|---|
@@ -90,38 +99,114 @@ To add it to your menu, use a launcher tool such as AppImageLauncher, or write a
 
 Full steps, including updates, are in [docs/INSTALLING.md](docs/INSTALLING.md).
 
+## Minimum system requirements
+
+| Resource | Minimum (CPU-only, 1.5B local model) | Recommended (7B local or cloud-heavy) |
+|---|---|---|
+| OS | Windows 10/11 (x64), Ubuntu 22.04+ / Debian 12+ / Fedora 38+, macOS 13+ (build from source) | same |
+| CPU | 4 physical cores, AVX2 | 8+ physical cores |
+| RAM | **8 GB** free (installs + runs `qwen2.5-coder:1.5b`) | **16 GB+** free for 7B–8B models; 32 GB for 13B+ |
+| Disk | **4 GB** for the app + **1–20 GB** per local model | SSD, 50 GB free |
+| GPU | None — CPU inference works | Discrete NVIDIA (CUDA) or Apple Silicon (Metal) for 50–200 ms ghost text |
+| Network | Online only for the initial Ollama model pull and any cloud/subscription calls | same |
+
+Catalase itself idles at roughly 300–450 MB RSS; the AI backend adds another ~250 MB. The rest of the memory budget is whatever model you load.
+
 ## Quickstart
 
-Three steps from a fresh install to your first agent change. The labels below match the app.
+Three steps from a fresh install to your first agent change. Every step shows both the UI path and the slash-command path — use whichever you like.
 
 ### 1. Open a folder
 
-```
-File > Open Folder...   ->   demo-project/
-```
+**UI:** click **Open Folder** in the left sidebar, or **File → Open Folder…** → pick a project.
+
+The project is indexed so chat can resolve `file.py:42` references to real locations.
 
 ### 2. Pick a model
 
+Pull one local model once:
+
+```bash
+ollama pull qwen2.5-coder:1.5b
 ```
-$ ollama pull qwen2.5-coder:1.5b
-Chat panel:  mode = Agent   permissions = Ask before every change   model = qwen2.5-coder:1.5b
+
+<p align="center">
+  <img src="docs/media/gifs/demo-model-switch.gif" width="760" alt="The Catalase model picker: one dropdown lists Local (Ollama), Cloud (Subscription), and Cloud (API Key) groups — click any entry to switch instantly" />
+</p>
+
+**UI path:** click the model name in the chat bar → the picker opens with three groups (**Local**, **Cloud – Subscription**, **Cloud – API Key**) → click any row. No restart, no config edit.
+
+**Slash-command path:**
+
 ```
+/model                       → lists every model the picker knows about, grouped
+/model qwen                  → switches to the first match (e.g. qwen2.5-coder:1.5b)
+/model claude-sonnet-4.6     → switches to Claude Sonnet 4.6
+/model glm-4.6               → switches to GLM 4.6 via your Z.ai Coding Plan
+```
+
+Set the mode and permission level the same way:
+
+| UI control | Slash command |
+|---|---|
+| Mode dropdown → **Agent** / **Chat** / **Plan** | *(UI only)* |
+| Permission dropdown → **Ask before every change** | *(UI only)* |
+| **Reasoning effort** dropdown (where supported) | `/effort low` · `/effort medium` · `/effort high` |
 
 ### 3. Run your first agent task
 
+Try a research task — nothing touches your disk, just the agent exercising its browsing / search tools end-to-end:
+
+```
+You      Find the top 5 trending Discord servers for GTA 6 right now.
+         For each, list member count, last-active signal, and one line on
+         what the community is actually discussing this week. Summarise
+         the keywords dominating GTA 6 Twitter/X chatter in the last 48h.
+
+Catalase planning …
+  web_search      "GTA 6 Discord servers trending November 2026"
+  web_search      "GTA 6 trending keywords twitter 48h"
+  read_url        disboard.org/servers/tag/gta6
+  …
+  write_file      gta6-trend-report.md
+  [Accept]  [Reject]
+
+You      (click Accept)
+  write_file ok                                [Undo]
+```
+
+Then try a code task:
+
 ```
 You      Add a docstring to parse_args() in cli.py
-Catalase Reading cli.py ...
+
+Catalase Reading cli.py …
   write_file                                   cli.py
   + """Parse command-line arguments."""
   [Accept]  [Reject]
-You      (click Accept)
-  write_file ok                                [Undo]
-You      (click Undo)
-  [Undone ✓]      cli.py is back to how it was
 ```
 
 Nothing is written until you click **Accept**, and **Undo** restores the file after a write.
+
+### Slash commands you'll actually use
+
+All of these are built in — type `/help` in chat to see the live list for your build.
+
+| Command | What it does |
+|---|---|
+| `/model [name]` | Switch model, or list every model the picker knows |
+| `/effort low\|medium\|high` | Reasoning-effort level for models that support it |
+| `/remember <fact>` | Pin a project convention so later turns see it |
+| `/btw <question>` | Side question that doesn't enter the main transcript |
+| `/clear` (also `/reset`, `/new`) | Fresh conversation, project memory kept |
+| `/resume` / `/continue` | Open the Conversations panel to pick a past session |
+| `/fork` | Branch the latest message into a new conversation |
+| `/rewind` (also `/checkpoint`, `/undo`) | Revert files + conversation to the latest message |
+| `/usage` | Session cost breakdown by model |
+| `/mcp` | List configured MCP servers and their status |
+| `/config` (also `/settings`) | Open Settings |
+| `/diff` | Open the Source Control diff view |
+| `/help` | Show the above list, including your workspace's custom commands |
 
 ## Set up, in about three minutes
 
@@ -129,7 +214,7 @@ Nothing is written until you click **Accept**, and **Undo** restores the file af
 
 Catalase needs a local model for autocomplete and offline chat. Ollama is the default way to run one. (Chat, but not autocomplete, can also run on [llama.cpp instead](#using-llamacpp-instead-of-ollama).)
 
-**Windows and macOS.** Download the installer from [ollama.com/download](https://ollama.com/download) and run it. Ollama then runs in the background (system tray or menu bar). In a new terminal:
+**Windows and macOS.** Download the installer from <a href="https://ollama.com/download" target="_blank" rel="noopener">ollama.com/download</a> and run it. Ollama then runs in the background (system tray or menu bar). In a new terminal:
 
 ```bash
 ollama --version
@@ -193,9 +278,28 @@ Speed depends on your hardware, and Settings → Editor tells you which case you
 
 If it feels slow on CPU, pull a smaller model or turn suggestions off in Settings → Editor.
 
+## Local inference engines Catalase supports
+
+Catalase can serve local models through either of two inference engines, and detects both automatically:
+
+| Engine | Use case | Pros | Cons |
+|---|---|---|---|
+| **Ollama** (default) | Easiest setup, broadest model tag library | One-click install, background service, auto-updates, one-line `ollama pull`; GPU detection (CUDA/Metal/ROCm) is automatic | A second long-running process; `~/.ollama/models` is its own format sitting next to any HF caches you already have |
+| **llama.cpp** (via `llama-cpp-python`) | Lean installs, bare-metal control, direct `.gguf` files | **Preferred when**: you already have `.gguf` files in `~/.cache/huggingface/hub`, want zero extra daemons, need a custom build (Vulkan, HIP, specific CUDA arch), want the newest llama.cpp quant formats (Q6_K_XL, IQ4_XS) the moment they land, or run on a machine where you can't install a system service (locked-down corporate laptop, air-gapped box). Lower idle memory, no background service, reads your existing HF cache with no copying. | One-time pip install; no inline autocomplete (chat + agent only); tool-calling depends on the model following the format |
+| **Not supported today** | — | — | LM Studio (uses its own OpenAI-compatible server — can be reached via a custom `OPENAI_API_BASE`, but there's no first-class row), vLLM, TGI, mlx-lm, koboldcpp |
+
+**Why llama.cpp is often the better pick** once you're past day one:
+1. **Zero daemons.** No `ollama serve` in the background eating RAM between prompts.
+2. **Your existing model cache just works.** `.gguf` files in Hugging Face's cache, llama.cpp's own cache, or Ollama's folder are all picked up — no re-download, no symlinks.
+3. **Bleeding-edge quants.** Ollama ships new quantisation support on its own cadence; `pip install -U llama-cpp-python` is always current with upstream llama.cpp.
+4. **Portable interpreter you control.** On an air-gapped or policy-locked machine you can ship a venv, `whl` and `.gguf` files and run offline.
+5. **Custom hardware builds.** Vulkan, ROCm (AMD), Intel oneAPI or a specific `CMAKE_ARGS` combo: build once, point Catalase at that Python, done.
+
+**Pick Ollama** if you want a one-click install, `ollama pull <any-tag-from-the-library>`, and don't want to touch Python. It's also the only engine that powers inline ghost-text autocomplete today.
+
 ## Using llama.cpp instead of Ollama
 
-Ollama is the default. If you would rather not install it, Catalase can run local models through [llama.cpp](https://github.com/ggml-org/llama.cpp) instead, using the `llama-cpp-python` package. It reads the `.gguf` files directly. Nothing else needs to be running.
+Ollama is the default. If you would rather not install it, Catalase can run local models through <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener">llama.cpp</a> instead, using the `llama-cpp-python` package. It reads the `.gguf` files directly. Nothing else needs to be running.
 
 The installer ships without llama.cpp (it keeps the download small), so there is a one-time setup. You need a Python 3 on your machine (llama-cpp-python supports 3.8 and newer). The newer your Python, the more likely pip has no prebuilt package for it yet and compiles one, which needs a compiler (see below); 3.12 is the safest choice.
 
@@ -526,7 +630,7 @@ On Windows, keep the repository on a path with no spaces. [CONTRIBUTING.md](CONT
 
 ## Project
 
-- [catalase.dev](https://catalase.dev): the website, with the user guide, downloads and the full list of known limits.
+- <a href="https://catalase.dev" target="_blank" rel="noopener">catalase.dev</a>: the website, with the user guide, downloads and the full list of known limits.
 - [ROADMAP.md](ROADMAP.md): what has shipped, what is being built, and what comes next.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to build, test and contribute.
