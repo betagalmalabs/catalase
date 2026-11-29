@@ -268,7 +268,8 @@ jobs:
         run: |
           aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" s3 cp . \
             "s3://${R2_BUCKET}/staging/${GITHUB_RUN_ID}/windows/" --recursive \
-            --exclude "*" --include "*.exe" --include "*.exe.blockmap" --include "*.yml" --exclude "builder-debug.yml"
+            --exclude "*" --include "*.exe" --include "*.exe.blockmap" --include "*.yml" --exclude "builder-debug.yml" \
+            --exclude "*-unpacked/*"
 
   linux:
     name: Linux installers (AppImage + deb + rpm)
@@ -361,7 +362,8 @@ jobs:
         run: |
           aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" s3 cp . \
             "s3://${R2_BUCKET}/staging/${GITHUB_RUN_ID}/linux/" --recursive \
-            --exclude "*" --include "*.AppImage" --include "*.deb" --include "*.rpm" --include "*.yml" --exclude "builder-debug.yml"
+            --exclude "*" --include "*.AppImage" --include "*.deb" --include "*.rpm" --include "*.yml" --exclude "builder-debug.yml" \
+            --exclude "*-unpacked/*"
 
   # Installers and feeds go to the private bucket. The environment decides
   # who must approve: gate-alpha has no reviewers, gate-release requires them
