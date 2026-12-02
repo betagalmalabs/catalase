@@ -1,6 +1,6 @@
 # Installing Catalase
 
-Current release: **1.0.0-Alpha.6**. Alpha software: expect rough edges, and
+Current release: **1.0.0-Alpha.7**. Alpha software: expect rough edges, and
 please report them.
 
 Download every installer (Windows, AppImage, `.deb`, `.rpm`) from the

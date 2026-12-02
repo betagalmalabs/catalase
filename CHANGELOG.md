@@ -4,9 +4,19 @@ Newest first. Each entry lists only what the project's release notes credit to t
 pre-1.0 and in alpha, so some entries are bug fixes rather than features. Version rules are in
 [release/VERSIONING.md](release/VERSIONING.md); known gaps are on [catalase.dev/limits.html](https://catalase.dev/limits.html).
 
+## 1.0.0-alpha.7 (2026-12-02)
+
+Current release. Supersedes 1.0.0-alpha.6. Windows installer; Linux AppImage, `.deb` and `.rpm`.
+
+### Fixed in 1.0.0-alpha.7
+
+- **Image attachments did not work in Agent or Plan mode.** The attach button was disabled and the agent
+  request carried no images. Images now reach cloud vision models and Claude Code (Pro/Max) in every mode;
+  local models and the other coding-plan CLIs report that they cannot accept images, as in Chat mode.
+
 ## 1.0.0-alpha.6 (2026-11-27)
 
-Current release. Supersedes 1.0.0-alpha.5 and every earlier alpha. Windows installer; Linux AppImage, `.deb` and `.rpm`.
+Supersedes 1.0.0-alpha.5 and every earlier alpha. Windows installer; Linux AppImage, `.deb` and `.rpm`.
 It includes everything from 1.0.0-alpha.1 (2026-11-20) through 1.0.0-alpha.5, listed below.
 
 ### Fixed in 1.0.0-alpha.6
