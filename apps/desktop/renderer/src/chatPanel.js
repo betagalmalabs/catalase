@@ -295,15 +295,12 @@ export function createChatPanel(container, { monaco, onOpenFileLine, getWorkspac
     if (!ws || ws.readyState !== IpcRelayWebSocket.OPEN) return;
     ws.send(JSON.stringify({ type: 'set_permission_mode', session_id: currentSessionId, mode }));
   }
-  // Disable the image-attach button in Agent / Plan mode: the agent path
-  // has no multimodal wire support yet, so accepting an image only to drop
-  // it silently at submit time is worse UX than refusing it upfront.
+  // Image attachments work in every mode (Chat, Agent, Plan): agent_chat
+  // carries `images` just like chat does. The button stays enabled; models
+  // that cannot take images get the backend's IMAGES_NOT_SUPPORTED error.
   function syncAttachButton() {
-    const blocked = isAgentModeSelected();
-    attachBtnEl.disabled = blocked;
-    attachBtnEl.title = blocked
-      ? 'Image attachments are not supported in Agent or Plan mode — switch to Chat mode to send images'
-      : 'Attach image';
+    attachBtnEl.disabled = false;
+    attachBtnEl.title = 'Attach image';
   }
 
   chatModeEl.addEventListener('change', () => {
@@ -434,13 +431,6 @@ export function createChatPanel(container, { monaco, onOpenFileLine, getWorkspac
   attachBtnEl.addEventListener('click', () => imageInputEl.click());
 
   async function addAttachmentFiles(files) {
-    // Agent / Plan mode has no multimodal path — block at the point of adding
-    // so the user gets immediate feedback rather than a post-submit error after
-    // their attachment chip has already shown.
-    if (isAgentModeSelected()) {
-      appendAssistantDelta('\n[attach] Image attachments are not supported in Agent or Plan mode. Switch to Chat mode to send images.');
-      return;
-    }
     for (const file of files) {
       if (!file.type || !file.type.startsWith('image/')) continue; // drag-and-drop can carry non-image files; only images are a supported attachment
       if (pendingAttachments.length >= MAX_ATTACHMENTS) {
@@ -1188,6 +1178,7 @@ ${text}`;
         // Thinking after the plan_proposed card renders and before clicking
         // Execute, and Execute should honor what's on screen at click time.
         thinking: thinkingLabelEl.hidden ? false : thinkingEnabledEl.checked,
+        images: lastAgentMessage.images || [],
       })
     );
     return 'started';
@@ -2409,7 +2400,7 @@ ${text}`;
       // rebuilds the message from lastAgentMessage) carries the same flag
       // the plan was drafted under, instead of silently dropping it.
       const thinkingEnabled = thinkingLabelEl.hidden ? false : thinkingEnabledEl.checked;
-      lastAgentMessage = { text, model: effectiveModel.id, apiKeys, thinking: thinkingEnabled, accountId, cliProfileHome, cliProfileId };
+      lastAgentMessage = { text, model: effectiveModel.id, apiKeys, thinking: thinkingEnabled, accountId, cliProfileHome, cliProfileId, images: attachedImages };
       ws.send(
         JSON.stringify({
           type: 'agent_chat',
@@ -2424,6 +2415,7 @@ ${text}`;
           permission_mode: resolvePermissionMode(),
           effort: effortLevelEl.hidden ? null : (effortLevelEl.value || null),
           thinking: thinkingEnabled,
+          images: attachedImages,
         })
       );
     } else {

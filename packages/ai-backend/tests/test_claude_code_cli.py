@@ -687,3 +687,28 @@ async def test_auth_logout_returns_success_when_subprocess_succeeds(monkeypatch)
     result = await auth_logout()
     assert result["ok"] is True
     assert result["message"]  # non-empty confirmation string
+
+
+def test_agent_chat_writes_images_into_prompt_and_cleans_up(monkeypatch, tmp_path):
+    """Agent runs accept images like plain chat: files land under <root>/.catalase/tmp-images,
+    their paths are appended to the prompt, and they are deleted when the run ends."""
+    import asyncio
+    import claude_code_cli
+
+    seen = {}
+
+    async def fake_run(*, message, root, **kwargs):
+        seen["message"] = message
+        seen["files"] = sorted((tmp_path / ".catalase" / "tmp-images").glob("*"))
+        yield ("agent_text", "ok")
+
+    monkeypatch.setattr(claude_code_cli, "_stream_agent_chat_run", fake_run)
+
+    async def run():
+        return [e async for e in claude_code_cli.stream_agent_chat(
+            message="look at this", root=str(tmp_path), images=["data:image/png;base64,aGVsbG8="])]
+
+    events = asyncio.run(run())
+    assert events == [("agent_text", "ok")]
+    assert len(seen["files"]) == 1 and str(seen["files"][0]) in seen["message"]
+    assert not seen["files"][0].exists()

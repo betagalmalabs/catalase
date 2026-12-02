@@ -481,7 +481,26 @@ MANUAL_MODE_UNSUPPORTED_MESSAGE = (
 )
 
 
-async def stream_agent_chat(*, message: str, root: str, permission_mode: str = "manual", model: str | None = None, timeout: float = 300.0, cli_profile_home: str | None = None):
+async def stream_agent_chat(*, message: str, root: str, permission_mode: str = "manual", model: str | None = None, timeout: float = 300.0, cli_profile_home: str | None = None, images: list[str] | None = None):
+    """Agent run with optional image attachments. The images are written inside
+    `root` and referenced by path in the prompt, exactly as stream_chat does (the
+    CLI reads them with its own Read tool, which every permission mode already
+    allows), and deleted when the run ends on any path."""
+    image_paths = _write_images_to_temp_files(images, root) if images else []
+    if image_paths:
+        file_list = "\n".join(str(p) for p in image_paths)
+        message = f"{message}\n\n(Attached image file(s) -- read and consider them as part of this request:\n{file_list})"
+    try:
+        async for event in _stream_agent_chat_run(
+            message=message, root=root, permission_mode=permission_mode, model=model, timeout=timeout, cli_profile_home=cli_profile_home,
+        ):
+            yield event
+    finally:
+        for path in image_paths:
+            path.unlink(missing_ok=True)
+
+
+async def _stream_agent_chat_run(*, message: str, root: str, permission_mode: str = "manual", model: str | None = None, timeout: float = 300.0, cli_profile_home: str | None = None):
     """Runs the `claude` CLI as an agent inside `root`, yielding Catalase
     protocol events: ("tool_call_proposed", payload), ("tool_call_result",
     payload), ("agent_text", text), or ("error", payload).

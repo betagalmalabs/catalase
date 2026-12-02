@@ -141,3 +141,83 @@ def test_images_reach_claude_code_cli_with_model_alias_suffix(client, monkeypatc
 
     assert data["type"] == "done", f"expected success, got: {data}"
     assert seen["images"] == [data_url]
+
+
+# ---- Agent / Plan mode image attachments (images work in every mode) ----
+
+def test_agent_chat_sends_images_as_vision_content(client, monkeypatch, tmp_path):
+    seen = {}
+
+    async def fake_agent_completion(*, model, messages, tools, api_key=None, api_base=None, thinking=False):
+        seen["content"] = messages[0]["content"]
+        return {"content": "I see it", "tool_calls": None}
+
+    monkeypatch.setattr(main, "agent_completion", fake_agent_completion)
+    data_url = "data:image/png;base64,aGVsbG8="
+    with client.websocket_connect("/") as ws:
+        ws.send_json({
+            "type": "agent_chat", "message": "what is this?", "model": "claude-sonnet-4-5",
+            "api_keys": {"anthropic": "fake-key"}, "root": str(tmp_path), "images": [data_url],
+        })
+        while ws.receive_json()["type"] != "agent_done":
+            pass
+    parts = seen["content"]
+    assert isinstance(parts, list)
+    assert parts[0]["type"] == "text" and "what is this?" in parts[0]["text"]
+    assert parts[1] == {"type": "image_url", "image_url": {"url": data_url}}
+    store = main._pmp_stores.pop(main._normalize_root(str(tmp_path)), None)
+    if store:
+        store.close()
+
+
+def test_agent_chat_rejects_images_for_local_models(client, tmp_path):
+    with client.websocket_connect("/") as ws:
+        ws.send_json({
+            "type": "agent_chat", "message": "what is this?", "model": "qwen2.5-coder:1.5b",
+            "root": str(tmp_path), "images": ["data:image/png;base64,aGVsbG8="],
+        })
+        data = ws.receive_json()
+    assert data["type"] == "error"
+    assert data["code"] == "IMAGES_NOT_SUPPORTED"
+    store = main._pmp_stores.pop(main._normalize_root(str(tmp_path)), None)
+    if store:
+        store.close()
+
+
+def test_agent_chat_without_images_keeps_plain_string_content(client, monkeypatch, tmp_path):
+    seen = {}
+
+    async def fake_agent_completion(*, model, messages, tools, api_key=None, api_base=None, thinking=False):
+        seen["content"] = messages[0]["content"]
+        return {"content": "ok", "tool_calls": None}
+
+    monkeypatch.setattr(main, "agent_completion", fake_agent_completion)
+    with client.websocket_connect("/") as ws:
+        ws.send_json({"type": "agent_chat", "message": "hi", "model": "claude-sonnet-4-5",
+                      "api_keys": {"anthropic": "k"}, "root": str(tmp_path)})
+        while ws.receive_json()["type"] != "agent_done":
+            pass
+    assert isinstance(seen["content"], str)
+    store = main._pmp_stores.pop(main._normalize_root(str(tmp_path)), None)
+    if store:
+        store.close()
+
+
+def test_agent_chat_images_reach_claude_code_cli_agent(client, monkeypatch, tmp_path):
+    seen = {}
+
+    async def fake_cli_agent(*, message, root, permission_mode="manual", model=None, timeout=300.0, cli_profile_home=None, images=None):
+        seen["images"] = images
+        yield ("agent_text", "done")
+
+    monkeypatch.setattr(main, "claude_code_cli_stream_agent_chat", fake_cli_agent)
+    data_url = "data:image/png;base64,aGVsbG8="
+    with client.websocket_connect("/") as ws:
+        ws.send_json({"type": "agent_chat", "message": "look", "model": "claude-code-cli",
+                      "root": str(tmp_path), "permission_mode": "auto", "images": [data_url]})
+        while ws.receive_json()["type"] != "agent_done":
+            pass
+    assert seen["images"] == [data_url]
+    store = main._pmp_stores.pop(main._normalize_root(str(tmp_path)), None)
+    if store:
+        store.close()

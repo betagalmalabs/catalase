@@ -82,6 +82,7 @@ from litellm_adapter import (
     stream_completion_with_fallback,
     test_key,
 )
+from litellm_adapter import _build_user_content
 from litellm_adapter import agent_completion as _litellm_agent_completion
 from marketplace import CATALOG as MARKETPLACE_CATALOG
 from marketplace import find_model_by_id as marketplace_find_model_by_id
@@ -2628,6 +2629,10 @@ async def _handle_agent_chat(websocket: WebSocket, msg: dict, *, send_lock: asyn
     root = msg.get("root")
     api_keys = msg.get("api_keys") or {}
     cli_profile_home = msg.get("cli_profile_home")  # v0.0.6-alpha; see _handle_chat
+    # Image attachments (data: URLs), same shape and same support matrix as plain chat: cloud models get
+    # structured vision content, Claude Code CLI reads them from temp files, local models and the other
+    # coding-plan CLIs are refused with IMAGES_NOT_SUPPORTED. Agent and Plan mode no longer differ from Chat.
+    images = msg.get("images") or []
     # Session Context Memory (spec Section 5), same as plain chat's
     # _handle_chat -- previously entirely absent from agent mode, which is
     # exactly the reported bug: "it does not maintain context, it treats
@@ -2737,6 +2742,17 @@ async def _handle_agent_chat(websocket: WebSocket, msg: dict, *, send_lock: asyn
     # actually asking the CLI for a plan.
     is_cli_model, cli_model_alias = _parse_claude_code_cli_model(model)
 
+    if images and not is_cli_model and (_parse_cli_provider_model(model)[0] is not None or is_local_model(model)):
+        await emit(
+            {
+                "type": "error",
+                "code": "IMAGES_NOT_SUPPORTED",
+                "message": f"'{model}' cannot accept image attachments.",
+                "hint": "Switch to a cloud vision model (e.g. Claude Sonnet 5, GPT-4o, Gemini, Claude Code Pro/Max) to send images.",
+            }
+        )
+        return
+
     if permission_mode == "plan" and not executing_plan:
         # Plan mode's first round: ask the model to describe files to touch,
         # commands to run, and why — as plain text, with NO tools available
@@ -2751,11 +2767,11 @@ async def _handle_agent_chat(websocket: WebSocket, msg: dict, *, send_lock: asyn
         try:
             if is_cli_model:
                 plan_text = ""
-                async for delta in claude_code_cli_stream_chat(message=plan_prompt, model=cli_model_alias, cli_profile_home=cli_profile_home):
+                async for delta in claude_code_cli_stream_chat(message=plan_prompt, model=cli_model_alias, cli_profile_home=cli_profile_home, **({"images": images, "root": root} if images else {})):
                     plan_text += delta
                 await emit({"type": "plan_proposed", "plan": plan_text})
             else:
-                response = await agent_completion(model=model, messages=[{"role": "user", "content": plan_prompt}], tools=[], api_key=api_key, api_base=agent_api_base, thinking=thinking)
+                response = await agent_completion(model=model, messages=[{"role": "user", "content": _build_user_content(plan_prompt, images)}], tools=[], api_key=api_key, api_base=agent_api_base, thinking=thinking)
                 await emit({"type": "plan_proposed", "plan": response["content"] or ""})
         except Exception as exc:
             logger.exception("plan generation failed (model=%s)", model)
@@ -2785,7 +2801,7 @@ async def _handle_agent_chat(websocket: WebSocket, msg: dict, *, send_lock: asyn
         try:
             async for kind, payload in claude_code_cli_stream_agent_chat(
                 message=agent_input, root=root, permission_mode=permission_mode, model=cli_model_alias,
-                cli_profile_home=cli_profile_home,
+                cli_profile_home=cli_profile_home, **({"images": images} if images else {}),
             ):
                 if kind == "agent_text":
                     cli_assistant_text_parts.append(payload)
@@ -2821,13 +2837,13 @@ async def _handle_agent_chat(websocket: WebSocket, msg: dict, *, send_lock: asyn
         await emit({"type": "agent_done"})
         return
 
-    messages = [{"role": "user", "content": agent_input}]
+    messages = [{"role": "user", "content": _build_user_content(agent_input, images)}]
     if permission_mode == "plan" and executing_plan:
         approved_plan = msg.get("plan", "")
         messages = [
             {
                 "role": "user",
-                "content": f"Task: {message}\n\nYou already proposed this plan and the user approved it — execute it now using the available tools:\n{approved_plan}",
+                "content": _build_user_content(f"Task: {message}\n\nYou already proposed this plan and the user approved it — execute it now using the available tools:\n{approved_plan}", images),
             }
         ]
         # Executing an approved plan defaults to manual gating — approving a
