@@ -75,6 +75,7 @@ from litellm_adapter import (
     EFFORT_CAPABLE_MODEL_PREFIXES,
     THINKING_CAPABLE_MODEL_PREFIXES,
     VALID_EFFORT_LEVELS,
+    _build_user_content,
     is_local_model,
     preload_litellm,
     provider_for_model,
@@ -82,7 +83,6 @@ from litellm_adapter import (
     stream_completion_with_fallback,
     test_key,
 )
-from litellm_adapter import _build_user_content
 from litellm_adapter import agent_completion as _litellm_agent_completion
 from marketplace import CATALOG as MARKETPLACE_CATALOG
 from marketplace import find_model_by_id as marketplace_find_model_by_id

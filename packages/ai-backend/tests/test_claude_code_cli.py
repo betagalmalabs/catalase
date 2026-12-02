@@ -693,6 +693,7 @@ def test_agent_chat_writes_images_into_prompt_and_cleans_up(monkeypatch, tmp_pat
     """Agent runs accept images like plain chat: files land under <root>/.catalase/tmp-images,
     their paths are appended to the prompt, and they are deleted when the run ends."""
     import asyncio
+
     import claude_code_cli
 
     seen = {}
