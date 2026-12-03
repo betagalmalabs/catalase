@@ -10,12 +10,12 @@ Download every installer (Windows, AppImage, `.deb`, `.rpm`) from the
 
 1. Go to the [download page](https://catalase.dev/download.html), choose Windows, and register (free): enter
    your name and email, agree, and open the link we email you. Then download
-   `Catalase-Setup-<version>.exe`. Catalase needs no account to run;
+   `Catalase-<version>-win-x64-setup.exe`. Catalase needs no account to run;
    registration is for official downloads and updates.
 2. Optional: compare its SHA-256 with `SHA256SUMS.txt` attached to the
    matching [GitHub release](https://github.com/betagalmalabs/catalase/releases)
    (releases carry the release notes and checksums only, never the installers)
-   (`certutil -hashfile Catalase-Setup-<version>.exe SHA256`).
+   (`certutil -hashfile Catalase-<version>-win-x64-setup.exe SHA256`).
 3. Run it. If Windows shows **"Windows protected your PC"**, click
    **More info**, then **Run anyway**.
 
@@ -38,9 +38,9 @@ If you have an older development build (1.0.x), uninstall it first.
   COSMIC desktop), the AppImage's compressed mount is slow on your machine. Run
   it unpacked instead: `./Catalase-*.AppImage --appimage-extract-and-run`, or
   extract it once with `--appimage-extract` and start `squashfs-root/AppRun`.
-- **.deb** (Debian, Ubuntu): `sudo apt install ./Catalase-*.deb`. A .deb cannot update
+- **.deb** (Debian, Ubuntu): `sudo apt install ./Catalase-*-linux-x64.deb`. A .deb cannot update
   itself; download the next release to upgrade.
-- **.rpm** (Fedora, RHEL, openSUSE): `sudo dnf install ./catalase-desktop-*.rpm`. Prefer
+- **.rpm** (Fedora, RHEL, openSUSE): `sudo dnf install ./Catalase-*-linux-x64.rpm`. Prefer
   it over the AppImage on Fedora. It installs unpacked on disk and starts fast; like the
   .deb it cannot update itself.
 

@@ -6,7 +6,7 @@
   1. Builds the AI backend if packages\ai-backend\dist\ai-backend.exe is missing or older than the backend source.
   2. npm ci, version check, then electron-builder (which writes to apps\desktop\dist, its own scratch folder).
   3. Copies ONLY the release files into release\out\windows (or -OutDir):
-       Catalase-Setup-<version>.exe, its .blockmap, the update feed (alpha.yml / latest.yml),
+       Catalase-<version>-win-x64-setup.exe, its .blockmap, the update feed (alpha.yml / latest.yml),
      then writes SHA256SUMS.txt there. electron-builder's unpacked app and debug files stay behind.
 
   Needs: Node.js 24.x, and the backend prerequisites (Python 3.12).
@@ -81,10 +81,10 @@ $dist = Join-Path $Desktop 'dist'
 $version = (Get-Content (Join-Path $Desktop 'package.json') -Raw | ConvertFrom-Json).version
 # Only this version's installer + blockmap, and the update feed. Older installers left in dist\ are ignored.
 $files = Get-ChildItem $dist -File | Where-Object {
-  ($_.Name -like "*-$version.exe") -or ($_.Name -like "*-$version.exe.blockmap") -or
+  ($_.Name -like "Catalase-$version-win-*.exe") -or ($_.Name -like "Catalase-$version-win-*.exe.blockmap") -or
   ($_.Extension -eq '.yml' -and $_.Name -ne 'builder-debug.yml' -and $_.Name -ne 'builder-effective-config.yaml')
 }
-if (-not ($files | Where-Object { $_.Extension -eq '.exe' })) { throw "No Catalase-Setup-$version.exe found in $dist - did the build fail?" }
+if (-not ($files | Where-Object { $_.Extension -eq '.exe' })) { throw "No Catalase-$version-win-x64-setup.exe found in $dist - did the build fail?" }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $files | Copy-Item -Destination $OutDir -Force
 

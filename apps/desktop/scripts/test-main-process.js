@@ -1305,6 +1305,21 @@ function findGit() {
       fs.writeFileSync(path.join(root, 'docs', 'INSTALLING.md'), guide);
     };
 
+    await test('release file names: one rule for every OS, and the builder config follows it', async () => {
+      const names = require('./artifact-names.js');
+      for (const ok of [
+        'Catalase-1.0.0-alpha.7-win-x64-setup.exe', 'Catalase-1.0.0-alpha.7-win-x64-setup.exe.blockmap',
+        'Catalase-1.0.0-alpha.7-win-x64-portable.exe', 'Catalase-1.0.0-alpha.7-mac-arm64.dmg', 'Catalase-1.0.0-alpha.7-mac-x64.zip',
+        'Catalase-1.0.0-alpha.7-linux-x64.AppImage', 'Catalase-1.0.0-alpha.7-linux-x64.deb', 'Catalase-1.0.0-alpha.7-linux-x64.rpm', 'Catalase-1.0.0-win-x64-setup.exe',
+      ]) assert.ok(!names.parse(ok).error, `${ok}: ${names.parse(ok).error}`);
+      for (const bad of [
+        'Catalase-Setup-1.0.0-alpha.7.exe', 'Catalase-Portable-1.0.0-alpha.7.exe', 'catalase-desktop_1.0.0-alpha.7_amd64.deb',
+        'Catalase-1.0.0-alpha.7-linux-amd64.deb', 'Catalase-1.0.0-alpha.7-linux-x86_64.rpm', 'Catalase-1.0.0-alpha.7-win-x64.exe',
+        'Catalase-1.0.0-alpha.7-linux-x64-setup.deb', 'Catalase-1.0.0-alpha.7-mac-arm64.exe', 'Catalase-1.0.0-Alpha.7-win-x64-setup.exe', 'Catalase-1.0.0-alpha-win-x64-setup.exe',
+      ]) assert.ok(names.parse(bad).error, `${bad} should be rejected`);
+      assert.deepStrictEqual(names.checkConfig(require('../electron-builder.config.js')), []);
+    });
+
     await test('gated update URL: only the gate is accepted, and an official build needs one', async () => {
       const { gatedUpdateUrl } = require('./gatedUpdateUrl.js');
       assert.strictEqual(gatedUpdateUrl('https://gate.catalase.dev/v1/updates'), 'https://gate.catalase.dev/v1/updates');

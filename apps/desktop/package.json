@@ -30,6 +30,7 @@
     "dist:linux-deb": "npm run build:renderer && electron-builder --linux deb --publish never --config electron-builder.config.js",
     "dist:linux-rpm": "npm run build:renderer && electron-builder --linux rpm --publish never --config electron-builder.config.js",
     "check:version": "node scripts/check-version-sync.js",
+    "check:names": "node scripts/artifact-names.js",
     "check:contrast": "node scripts/check-contrast.js"
   },
   "dependencies": {

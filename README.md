@@ -52,10 +52,11 @@ Download the official installers from the <a href="https://catalase.dev/download
 
 | Platform | File |
 |---|---|
-| Windows | `Catalase-Setup-<version>.exe` |
-| Linux (portable, updates itself) | `Catalase-<version>.AppImage` |
-| Linux (Debian/Ubuntu) | `.deb` package |
-| Linux (Fedora/RHEL/openSUSE) | `.rpm` package |
+| Windows (installer) | `Catalase-<version>-win-x64-setup.exe` |
+| Windows (portable, no install) | `Catalase-<version>-win-x64-portable.exe` |
+| Linux (portable, updates itself) | `Catalase-<version>-linux-x64.AppImage` |
+| Linux (Debian/Ubuntu) | `Catalase-<version>-linux-x64.deb` |
+| Linux (Fedora/RHEL/openSUSE) | `Catalase-<version>-linux-x64.rpm` |
 
 There is no macOS download yet. A macOS build script exists and has been run on Apple Silicon (arm64) by the maintainer, but macOS builds are not released or signed; to use Catalase on a Mac today, [build from source](#build-from-source).
 
@@ -66,7 +67,7 @@ There is no macOS download yet. A macOS build script exists and has been run on 
 **`.deb` (Debian, Ubuntu and derivatives).** Installing with `apt` pulls in the libraries Catalase needs:
 
 ```bash
-sudo apt install ./catalase-desktop_<version>_amd64.deb
+sudo apt install ./Catalase-<version>-linux-x64.deb
 ```
 
 The app appears in your application menu as Catalase. To remove it: `sudo apt remove catalase-desktop`.
@@ -74,7 +75,7 @@ The app appears in your application menu as Catalase. To remove it: `sudo apt re
 **`.rpm` (Fedora, RHEL, openSUSE and derivatives).** Installing with `dnf` pulls in the libraries Catalase needs. On Fedora this is the recommended download: it installs unpacked on disk, and starts much faster than the AppImage, which on Fedora with the COSMIC desktop took over a minute to open a window.
 
 ```bash
-sudo dnf install ./catalase-desktop-<version>.x86_64.rpm
+sudo dnf install ./Catalase-<version>-linux-x64.rpm
 ```
 
 The app appears in your application menu as Catalase. To remove it: `sudo dnf remove catalase-desktop`.

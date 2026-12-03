@@ -14,6 +14,13 @@ Current release. Supersedes 1.0.0-alpha.6. Windows installer; Linux AppImage, `.
   request carried no images. Images now reach cloud vision models and Claude Code (Pro/Max) in every mode;
   local models and the other coding-plan CLIs report that they cannot accept images, as in Chat mode.
 
+### Changed in 1.0.0-alpha.7
+
+- **One file-name rule for every OS.** Release files are now `Catalase-<version>-<os>-<arch>[-setup|-portable].<ext>`,
+  for example `Catalase-1.0.0-alpha.7-win-x64-setup.exe` and `Catalase-1.0.0-alpha.7-linux-x64.deb`. The Windows
+  installer was `Catalase-Setup-<version>.exe`, and the `.deb`/`.rpm` used `amd64`/`x86_64`. The first update from
+  alpha.6 downloads the full installer instead of a delta, because the old and new file names differ.
+
 ## 1.0.0-alpha.6 (2026-11-27)
 
 Supersedes 1.0.0-alpha.5 and every earlier alpha. Windows installer; Linux AppImage, `.deb` and `.rpm`.

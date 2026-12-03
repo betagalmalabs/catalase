@@ -43,6 +43,13 @@ FEEDS=(); for f in "$DIR"/*.yml; do [[ "$(basename "$f")" == builder-debug.yml ]
 shopt -u nocaseglob
 [[ ${#FILES[@]} -gt 0 ]] || die "no installers in $DIR"
 [[ ${#FEEDS[@]} -gt 0 ]] || die "no update feed (*.yml) in $DIR. Was the build made with CATALASE_UPDATE_URL set?"
+# One naming rule for every OS (apps/desktop/scripts/artifact-names.js); also holds a manual Mac release to it.
+NAMES_JS="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/apps/desktop/scripts/artifact-names.js"
+if command -v node >/dev/null && [[ -f "$NAMES_JS" ]]; then
+  node "$NAMES_JS" "$DIR" --version "${VERSION:-$(printf '%s' "$LABEL" | tr 'A-Z' 'a-z')}" || die "file names break the convention (see above)"
+else
+  echo "warning: node or $NAMES_JS not found, skipping the file-name check" >&2
+fi
 for f in "${FILES[@]}" "${FEEDS[@]}"; do
   n="$(basename "$f")"; [[ "$n" =~ ^[A-Za-z0-9._-]+$ ]] || die "unsafe file name: $n (the gate serves only letters, digits, . _ -)"
 done

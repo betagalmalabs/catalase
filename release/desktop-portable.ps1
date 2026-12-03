@@ -5,7 +5,7 @@
 .DESCRIPTION
   Same app and backend as the installer, packed as one self-extracting exe
   that runs from any folder or USB stick and needs no admin rights.
-  Output: apps\desktop\dist-portable\Catalase-Portable-<version>.exe
+  Output: apps\desktop\dist-portable\Catalase-<version>-win-x64-portable.exe
 
   Notes: the portable build does NOT auto-update (Settings > About says so);
   download the next release instead. Unsigned unless CATALASE_SIGNING is set.

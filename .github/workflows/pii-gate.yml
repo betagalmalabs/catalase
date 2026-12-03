@@ -1,0 +1,48 @@
+name: PII gate
+
+# Fails a pull request or push that adds personal data: user-profile paths, e-mail addresses, your own names (from
+# the repository secret PII_TERMS), credentials, and the same inside screenshots and GIFs (OCR).
+# Local counterpart: python scripts/pii-gate/pii_gate.py --install  (a pre-commit hook). See scripts/pii-gate/README.md.
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the OCR reader
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr
+          pip install pillow
+      - name: Scan
+        env:
+          # One name per line or comma separated. Optional, but without it only the generic checks run.
+          PII_TERMS: ${{ secrets.PII_TERMS }}
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            python scripts/pii-gate/pii_gate.py --diff "origin/${{ github.base_ref }}"
+          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            python scripts/pii-gate/pii_gate.py --diff "${{ github.event.before }}"
+          else
+            python scripts/pii-gate/pii_gate.py --all
+          fi
+      - name: Commit identities in history
+        env:
+          PII_TERMS: ${{ secrets.PII_TERMS }}
+        run: python scripts/pii-gate/pii_gate.py --authors
+        continue-on-error: true

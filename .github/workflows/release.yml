@@ -182,7 +182,12 @@ jobs:
           CH=$(node -p "const c=require('../main/releaseChannel.js').channelOf(require('../package.json').version); c==='stable'?'latest':c")
           FEED="$CH.yml"
           test -f "$FEED" || { echo "::error::$FEED (the updater feed) was not produced."; exit 1; }
-          grep -q "Catalase-Setup-" "$FEED" || { echo "::error::$FEED does not reference the installer."; exit 1; }
+          grep -q -- "-win-x64-setup.exe" "$FEED" || { echo "::error::$FEED does not reference the installer."; exit 1; }
+      # One naming rule for every OS (apps/desktop/scripts/artifact-names.js).
+      - name: Release file names follow the convention
+        shell: bash
+        working-directory: apps/desktop
+        run: node scripts/artifact-names.js dist --version "$(node -p "require('./package.json').version")"
 
       # ---- Black-box E2E against the installer built above -----------------------------
       # Runs the Playwright suite from the separate catalase-test repo against this very
@@ -221,8 +226,8 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
-          $setup = Get-ChildItem apps/desktop/dist -Filter "Catalase-Setup-$version.exe" | Select-Object -First 1
-          if (-not $setup) { throw "Catalase-Setup-$version.exe not found in apps/desktop/dist" }
+          $setup = Get-ChildItem apps/desktop/dist -Filter "Catalase-$version-win-x64-setup.exe" | Select-Object -First 1
+          if (-not $setup) { throw "Catalase-$version-win-x64-setup.exe not found in apps/desktop/dist" }
           "CATALASE_EXPECTED_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           .\e2e\scripts\Install-Catalase.ps1 -InstallerPath $setup.FullName -ExpectedVersion $version
 
@@ -328,6 +333,9 @@ jobs:
           CH=$(node -p "const c=require('../main/releaseChannel.js').channelOf(require('../package.json').version); c==='stable'?'latest':c")
           FEED="$CH-linux.yml"
           test -f "$FEED" || { echo "::error::$FEED (the updater feed) was not produced."; exit 1; }
+      - name: Release file names follow the convention
+        working-directory: apps/desktop
+        run: node scripts/artifact-names.js dist --version "$(node -p "require('./package.json').version")"
 
       - name: Verify the packaged backend actually starts
         run: |
@@ -392,6 +400,8 @@ jobs:
             aws --endpoint-url "$EP" s3 cp "s3://${R2_BUCKET}/staging/${GITHUB_RUN_ID}/$os/" artifacts/ --recursive
           done
           ls -l artifacts
+      - name: Every file follows the naming convention
+        run: node apps/desktop/scripts/artifact-names.js artifacts --version "${{ needs.check.outputs.version }}"
       - name: Publish (installers first, feeds last)
         run: bash release/publish-r2.sh --dir artifacts --label "${{ needs.check.outputs.label }}" --version "${{ needs.check.outputs.version }}"
       # The public GitHub release gets checksums only, as the one artifact that is safe to share.
@@ -473,7 +483,7 @@ jobs:
             [download page](https://catalase.dev/download.html). Check a download
             against the attached `SHA256SUMS.txt`.
 
-            **Windows:** run `Catalase-Setup-*.exe`. If the build is unsigned,
+            **Windows:** run `Catalase-*-win-x64-setup.exe`. If the build is unsigned,
             SmartScreen shows "Windows protected your PC": choose
             **More info**, then **Run anyway**.
 

@@ -105,6 +105,9 @@ module.exports = {
   // Explicit and space-free. The default name contains a space, which
   // GitHub rewrites to a dot on upload, so latest.yml would point at a file
   // that does not exist and every update check would 404.
+  // One rule for every OS: Catalase-<version>-<os>-<arch>[-setup|-portable].<ext>
+  // (os win|mac|linux, arch x64|arm64). scripts/artifact-names.js is the rule's single
+  // definition and `npm run check:names` fails if a template here drifts from it.
   artifactName: 'Catalase-${version}-${os}-${arch}.${ext}',
 
   // ---- size ----
@@ -167,12 +170,12 @@ module.exports = {
     allowToChangeInstallationDirectory: true,
     differentialPackage: true, // .blockmap-based small updates
     include: 'installer/installer.nsh', // fills in the Uninstall entry's InstallLocation
-    artifactName: 'Catalase-Setup-${version}.${ext}',
+    artifactName: 'Catalase-${version}-${os}-${arch}-setup.${ext}',
   },
   // Single-file portable exe (release/desktop-portable.ps1 selects it with
   // `--win portable`; the default Windows target stays the NSIS installer).
   portable: {
-    artifactName: 'Catalase-Portable-${version}.${ext}',
+    artifactName: 'Catalase-${version}-${os}-${arch}-portable.${ext}',
   },
   // macOS: built on a Mac by release/desktop-mac.sh, one CPU type at a time
   // (the frozen backend only runs on the CPU it was built on). Unsigned and
@@ -196,6 +199,9 @@ module.exports = {
     ...(require('node:fs').existsSync(require('node:path').join(__dirname, 'build', 'icon.icns')) ? { icon: 'build/icon.icns' } : {}),
     ...macSigning(),
   },
+  // The .deb and .rpm names are literal for the reason given under linux below.
+  deb: { artifactName: 'Catalase-${version}-linux-x64.${ext}' },
+  rpm: { artifactName: 'Catalase-${version}-linux-x64.${ext}' },
   linux: {
     // The AppImage updates itself and runs on any distro. The .deb and .rpm install
     // unpacked on disk: on Fedora 45 / COSMIC the AppImage took ~85 s to open a window
@@ -203,6 +209,8 @@ module.exports = {
     // extracted copy was fine. Debian- and Fedora-family distros get a native package.
     target: ['AppImage', 'deb', 'rpm'],
     category: 'Development',
+    // ${arch} is amd64 in a .deb and x86_64 in an .rpm (their own conventions); the name uses x64 everywhere.
+    // Linux builds are x64 only today; add an arm64 entry here when that changes.
     // A directory of NxN.png files (build/icons, generated from build/icon.png).
     // A single 1024px PNG installs only to hicolor/1024x1024, a size icon
     // themes do not search, so the menu and launcher showed no icon.
