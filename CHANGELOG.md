@@ -4,9 +4,34 @@ Newest first. Each entry lists only what the project's release notes credit to t
 pre-1.0 and in alpha, so some entries are bug fixes rather than features. Version rules are in
 [release/VERSIONING.md](release/VERSIONING.md); known gaps are on [catalase.dev/limits.html](https://catalase.dev/limits.html).
 
+## 1.0.0-alpha.8 (2026-12-07)
+
+Current release. Supersedes 1.0.0-alpha.7. Windows installer; Linux AppImage, `.deb` and `.rpm`.
+
+### Fixed in 1.0.0-alpha.8
+
+- **Claude Code (Pro/Max) ended a turn with `[UNKNOWN_ERROR]` after reading a large file.** The CLI sends a tool
+  result as one line of output, and Catalase could read a line of at most 64 KiB, so a bigger one raised an
+  error that surfaced as "Something went wrong talking to 'claude-code-cli:sonnet'". It now reads lines of up to
+  10 MiB; a line beyond that is skipped with a note instead of ending the turn. Both plain chat and agent turns
+  are fixed, on every Claude Code model.
+
+### Changed in 1.0.0-alpha.8
+
+- **A too-large output line has its own error.** It is reported as `CLI_OUTPUT_TOO_LARGE`, with a hint to ask for a
+  smaller file or range, instead of `UNKNOWN_ERROR`.
+- **The Linux AppImage follows the file-name rule.** It is `Catalase-<version>-linux-x64.AppImage`; the builder's
+  default had used `x86_64`. The release workflow checks names before building and before publishing.
+- **Hardened release pipeline.** Builds are staged in a separate bucket and published to the gate only after
+  every file matches the checksum its build recorded; build actions are pinned to exact versions; packaging
+  changes get a dry run in a pull request. An optional macOS build (Apple silicon and Intel) is in the workflow
+  and off until it has been tried.
+- **Repository.** Demo GIFs, documents and screenshots no longer contain personal paths, and a pre-commit and CI
+  check keeps them out.
+
 ## 1.0.0-alpha.7 (2026-12-02)
 
-Current release. Supersedes 1.0.0-alpha.6. Windows installer; Linux AppImage, `.deb` and `.rpm`.
+Supersedes 1.0.0-alpha.6. Windows installer; Linux AppImage, `.deb` and `.rpm`.
 
 ### Fixed in 1.0.0-alpha.7
 

@@ -1,8 +1,8 @@
 {
   "name": "catalase-desktop",
   "desktopName": "catalase-desktop.desktop",
-  "version": "1.0.0-alpha.7",
-  "releaseLabel": "1.0.0-Alpha.7",
+  "version": "1.0.0-alpha.8",
+  "releaseLabel": "1.0.0-Alpha.8",
   "description": "Catalase IDE — lightweight Electron + Monaco shell",
   "private": true,
   "license": "Apache-2.0",

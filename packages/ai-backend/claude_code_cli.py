@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
 import platform
 import re
@@ -32,6 +33,30 @@ import tempfile
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
+
+logger = logging.getLogger("catalase.ai-backend")
+
+# The CLI writes ONE JSON object per line, and a tool_result can carry a whole file or diff. asyncio's
+# StreamReader refuses a line longer than its limit (64 KiB unless told otherwise) with
+# ValueError("Separator is not found, and chunk exceed the limit"). That ValueError reached the user as
+# "[UNKNOWN_ERROR] Something went wrong talking to 'claude-code-cli:sonnet'", on whichever turn first read a
+# large file. 10 MiB covers large reads and diffs and still bounds the memory held for one line.
+_CLI_STREAM_LIMIT = 10 * 1024 * 1024
+
+LARGE_OUTPUT_SKIPPED_MESSAGE = (
+    "[catalase] Part of the Claude Code CLI output was too large to read and was skipped. "
+    "Ask for a smaller file or range if something looks missing."
+)
+
+
+async def _readline(stream, timeout: float) -> bytes | None:
+    """The next line of a CLI stream: b"" at end of stream, None when the line was longer than the stream's
+    limit. An over-long line is dropped, not fatal: the turn carries on with the lines after it (the tail of
+    a line that was cut is not valid JSON, so the translators ignore it)."""
+    try:
+        return await asyncio.wait_for(stream.readline(), timeout=timeout)
+    except (asyncio.LimitOverrunError, ValueError):
+        return None
 
 
 def _env_for_profile_home(home_override: str | None) -> dict[str, str] | None:
@@ -367,6 +392,7 @@ async def stream_chat(
             env_override = _env_for_profile_home(cli_profile_home)
             proc = await asyncio.create_subprocess_exec(
                 *argv,
+                limit=_CLI_STREAM_LIMIT,
                 cwd=root,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
@@ -384,9 +410,13 @@ async def stream_chat(
 
         assert proc.stdout is not None
         saw_any_output = False
+        skipped = 0
         try:
             while True:
-                line = await asyncio.wait_for(proc.stdout.readline(), timeout=timeout)
+                line = await _readline(proc.stdout, timeout)
+                if line is None:
+                    skipped += 1
+                    continue
                 if not line:
                     break
                 text = line.decode("utf-8", errors="replace").strip()
@@ -401,6 +431,9 @@ async def stream_chat(
             await proc.wait()
             yield "[catalase] Claude Code CLI timed out."
             return
+        if skipped:
+            logger.warning("claude-code-cli: skipped %d output line(s) over %d bytes", skipped, _CLI_STREAM_LIMIT)
+            yield "\n\n" + LARGE_OUTPUT_SKIPPED_MESSAGE
 
         returncode = await proc.wait()
         if returncode != 0 and not saw_any_output:
@@ -536,6 +569,7 @@ async def _stream_agent_chat_run(*, message: str, root: str, permission_mode: st
             "--verbose",
             "--permission-mode", cli_mode,
             "--allowedTools", allowed_tools,
+            limit=_CLI_STREAM_LIMIT,
             cwd=root,
             env=env_override,
             stdin=asyncio.subprocess.PIPE,
@@ -553,9 +587,13 @@ async def _stream_agent_chat_run(*, message: str, root: str, permission_mode: st
 
     assert proc.stdout is not None
     saw_output = False
+    skipped = 0
     try:
         while True:
-            line = await asyncio.wait_for(proc.stdout.readline(), timeout=timeout)
+            line = await _readline(proc.stdout, timeout)
+            if line is None:
+                skipped += 1
+                continue
             if not line:
                 break
             text = line.decode("utf-8", errors="replace").strip()
@@ -569,6 +607,9 @@ async def _stream_agent_chat_run(*, message: str, root: str, permission_mode: st
         await proc.wait()
         yield ("error", {"code": "CLI_TIMEOUT", "message": f"Claude Code CLI timed out after {timeout:.0f}s.", "hint": "Try a narrower request."})
         return
+    if skipped:
+        logger.warning("claude-code-cli: skipped %d output line(s) over %d bytes", skipped, _CLI_STREAM_LIMIT)
+        yield ("agent_text", "\n\n" + LARGE_OUTPUT_SKIPPED_MESSAGE + "\n")
 
     returncode = await proc.wait()
     if returncode != 0 and not saw_output:

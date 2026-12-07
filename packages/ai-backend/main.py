@@ -285,7 +285,7 @@ async def _warm_up_vcm_matplotlib() -> None:
 # stale orphaned process left over from a PREVIOUS install -- a user who
 # installed a new version could silently keep talking to the old one
 # forever, with nothing on screen to suggest why newer fixes didn't apply).
-BACKEND_VERSION = "1.0.0-alpha.7"
+BACKEND_VERSION = "1.0.0-alpha.8"
 
 # Chat/`/remember`/history with NO folder open (new in 1.0.22): previously
 # every one of these required a real workspace root, since _get_pmp_store()

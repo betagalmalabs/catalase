@@ -713,3 +713,91 @@ def test_agent_chat_writes_images_into_prompt_and_cleans_up(monkeypatch, tmp_pat
     assert events == [("agent_text", "ok")]
     assert len(seen["files"]) == 1 and str(seen["files"][0]) in seen["message"]
     assert not seen["files"][0].exists()
+
+
+# ---- one stream-json line larger than asyncio's 64 KiB default (RCA: UNKNOWN_ERROR on claude-code-cli) ----
+# A tool_result that embeds a whole file is one line. These run a REAL child process, so the StreamReader limit
+# is the one the production code asks for, not a fake that never overflows.
+
+_BIG_LINE_CHILD = r"""
+import json, sys
+sys.stdin.read()
+def out(o): sys.stdout.write(json.dumps(o) + "\n"); sys.stdout.flush()
+out({"type": "assistant", "message": {"content": [{"type": "text", "text": "before"}]}})
+out({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "x" * 200_000}]}})
+out({"type": "assistant", "message": {"content": [{"type": "text", "text": "after"}]}})
+"""
+
+
+def _spawn_real_child(monkeypatch, seen: dict):
+    import asyncio
+    import sys
+
+    real = asyncio.create_subprocess_exec
+
+    async def spawn(*argv, **kwargs):
+        seen["limit"] = kwargs.get("limit")
+        return await real(
+            sys.executable, "-c", _BIG_LINE_CHILD,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            limit=kwargs.get("limit", 2 ** 16),
+        )
+
+    monkeypatch.setattr(claude_code_cli, "_claude_executable", lambda: "claude")
+    monkeypatch.setattr(claude_code_cli.asyncio, "create_subprocess_exec", spawn)
+
+
+@pytest.mark.asyncio
+async def test_agent_run_reads_a_tool_result_line_over_64_kib(monkeypatch, tmp_path):
+    seen: dict = {}
+    _spawn_real_child(monkeypatch, seen)
+    events = [e async for e in claude_code_cli.stream_agent_chat(message="read it", root=str(tmp_path), permission_mode="auto")]
+    assert seen["limit"] == claude_code_cli._CLI_STREAM_LIMIT > 2 ** 16
+    assert not [e for e in events if e[0] == "error"]
+    results = [e[1] for e in events if e[0] == "tool_call_result"]
+    assert len(results) == 1 and len(results[0]["result"]) == 200_000
+    assert [e[1] for e in events if e[0] == "agent_text"] == ["before", "after"]
+
+
+@pytest.mark.asyncio
+async def test_agent_run_skips_a_line_over_the_limit_and_keeps_going(monkeypatch, tmp_path):
+    seen: dict = {}
+    _spawn_real_child(monkeypatch, seen)
+    monkeypatch.setattr(claude_code_cli, "_CLI_STREAM_LIMIT", 2 ** 16)  # the old default: the 200 KB line cannot fit
+    events = [e async for e in claude_code_cli.stream_agent_chat(message="read it", root=str(tmp_path), permission_mode="auto")]
+    assert not [e for e in events if e[0] == "error"], "an over-long line must not end the turn"
+    assert not [e for e in events if e[0] == "tool_call_result"]
+    texts = [e[1] for e in events if e[0] == "agent_text"]
+    assert texts[0] == "before" and "after" in texts
+    assert any(claude_code_cli.LARGE_OUTPUT_SKIPPED_MESSAGE in t for t in texts), "the user is told something was skipped"
+
+
+@pytest.mark.asyncio
+async def test_plain_chat_reads_past_a_line_over_64_kib(monkeypatch, tmp_path):
+    seen: dict = {}
+    _spawn_real_child(monkeypatch, seen)
+    monkeypatch.setattr(claude_code_cli.shutil, "which", lambda name: "claude")
+    chunks = [c async for c in stream_chat(message="hi", root=str(tmp_path))]
+    assert seen["limit"] == claude_code_cli._CLI_STREAM_LIMIT
+    assert not any("error" in c.lower() for c in chunks)
+
+
+@pytest.mark.asyncio
+async def test_readline_returns_none_for_an_overlong_line_then_continues():
+    import asyncio
+
+    reader = asyncio.StreamReader(limit=1024)
+    reader.feed_data(b"x" * 5000 + b"\n" + b"ok\n")
+    reader.feed_eof()
+    assert await claude_code_cli._readline(reader, 5) is None
+    assert await claude_code_cli._readline(reader, 5) == b"ok\n"
+    assert await claude_code_cli._readline(reader, 5) == b""
+
+
+def test_a_stream_overflow_valueerror_is_not_reported_as_unknown_error():
+    from errors import classify_exception
+
+    for text in ("Separator is not found, and chunk exceed the limit", "Separator is found, but chunk is longer than limit"):
+        err = classify_exception(ValueError(text), model="claude-code-cli:sonnet")
+        assert err.code == "CLI_OUTPUT_TOO_LARGE" and err.hint
+    assert classify_exception(ValueError("something else"), model="m").code == "UNKNOWN_ERROR"

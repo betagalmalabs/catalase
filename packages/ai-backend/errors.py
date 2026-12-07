@@ -75,6 +75,16 @@ def classify_exception(exc: Exception, *, model: str) -> CatalaseError:
             hint="Open Settings -> API Keys and add a key for this provider, or switch to a local Ollama model.",
         )
 
+    # asyncio's StreamReader raises a bare ValueError when one line of a subprocess's output is longer than its
+    # buffer. claude_code_cli reads with a large limit and skips such a line, so this is the backstop for any
+    # other reader of a CLI stream; without it the turn ended as UNKNOWN_ERROR with no hint of the cause.
+    if "chunk exceed the limit" in lowered or "chunk is longer than limit" in lowered:
+        return CatalaseError(
+            code="CLI_OUTPUT_TOO_LARGE",
+            message=f"'{model}' produced a line of output too large to read.",
+            hint="Ask for a smaller file or range (for example the first 200 lines), then retry.",
+        )
+
     if "RateLimitError" in exc_name:
         return CatalaseError(
             code="RATE_LIMITED",
