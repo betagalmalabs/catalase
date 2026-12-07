@@ -24,6 +24,9 @@
 # Intel Homebrew in /usr/local (run the Homebrew installer under: arch -x86_64 /bin/bash)
 # and an Intel Python (arch -x86_64 /usr/local/bin/brew install python@3.12). The script finds it there.
 #
+# CI: .github/workflows/release.yml runs this once per CPU on a native runner (--backend-only first, then the full
+# build with CATALASE_SKIP_NPM_CI=1), with the certificate imported by release/mac-keychain.sh.
+#
 # Unsigned builds: Gatekeeper blocks the first launch. Users open the app with right-click > Open, or run
 # xattr -dr com.apple.quarantine /Applications/Catalase.app. Auto-update is not enabled on macOS.
 set -euo pipefail
@@ -140,7 +143,8 @@ fi
 # Official builds: CATALASE_GATE_URL=https://<gate> bakes in the update feed (gate: website repo, services/gate). Unset = no feed.
 [[ -n "${CATALASE_GATE_URL:-}" ]] && export CATALASE_UPDATE_URL="${CATALASE_GATE_URL%/}/v1/updates"
 cd "$DESKTOP"
-npm ci
+# CI installs the dependencies in an earlier step that holds no signing secret, then sets CATALASE_SKIP_NPM_CI=1.
+if [[ "${CATALASE_SKIP_NPM_CI:-}" == 1 && -d node_modules ]]; then echo "Using the installed node_modules (CATALASE_SKIP_NPM_CI=1)"; else npm ci; fi
 # node-pty's spawn-helper can arrive without the execute bit; terminals then fail with "posix_spawnp failed".
 chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper 2>/dev/null || true
 npm run check:version

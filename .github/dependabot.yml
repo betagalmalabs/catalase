@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # Pinned action SHAs go stale; this proposes the new SHA and version comment together, weekly.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns: ["*"]

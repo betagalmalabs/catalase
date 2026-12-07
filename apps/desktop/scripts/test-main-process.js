@@ -1380,6 +1380,41 @@ function findGit() {
     });
   }
 
+  // ---- check-workflows.js: actions pinned, permissions declared, checkout keeps no token
+  {
+    const { check, checkFile } = require('./check-workflows.js');
+    const SHA = '11d5960a326750d5838078e36cf38b85af677262';
+    const good = [
+      'name: x', 'permissions:', '  contents: read', 'jobs:', '  a:', '    steps:',
+      `      - uses: actions/checkout@${SHA} # v4.4.0`, '        with:', '          persist-credentials: false',
+      '      - uses: ./local-action', '      - run: echo hi', '',
+    ].join('\n');
+
+    await test('workflows: the repo as committed passes the hardening rules', async () => {
+      assert.deepStrictEqual(check(), []);
+    });
+
+    await test('workflows: a pinned action, a local action and a checkout without credentials pass', async () => {
+      assert.deepStrictEqual(checkFile('ok.yml', good), []);
+      assert.deepStrictEqual(checkFile('ok.yml', good.replace(/\n/g, '\r\n')), []);
+    });
+
+    await test('workflows: a tag instead of a SHA, no permissions, or a checkout that keeps its token is reported', async () => {
+      assert.match(checkFile('a.yml', good.replace(SHA, 'v4')).join('\n'), /not pinned to a full commit SHA/);
+      assert.match(checkFile('a.yml', good.replace('permissions:\n  contents: read\n', '')).join('\n'), /no top-level "permissions:"/);
+      assert.match(checkFile('a.yml', good.replace('persist-credentials: false', 'persist-credentials: true')).join('\n'), /persist-credentials/);
+      assert.match(checkFile('a.yml', good.replace('        with:\n          persist-credentials: false\n', '')).join('\n'), /persist-credentials/);
+    });
+
+    await test('workflows: persist-credentials on a later step does not satisfy an earlier checkout', async () => {
+      const text = good.replace('        with:\n          persist-credentials: false\n', '')
+        .replace('      - run: echo hi', '      - uses: actions/checkout@' + SHA + '\n        with:\n          persist-credentials: false');
+      const problems = checkFile('a.yml', text);
+      assert.strictEqual(problems.length, 1);
+      assert.match(problems[0], /a\.yml:7/);
+    });
+  }
+
   // ---- check-packaged-app.js: what the packaging rules must not strip
   {
     const { checkPackagedApp } = require('./check-packaged-app.js');

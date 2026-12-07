@@ -1,62 +1,128 @@
 name: Release
 
+# One tag, one release. Push a tag that equals package.json's version
+# (for example v1.0.0-alpha.7) and this workflow:
+#   1. checks the tag, package.json and the backend agree, lints the
+#      workflows themselves (pinned actions, explicit permissions), and runs
+#      every gate in ci.yml
+#   2. builds, with no access to the release bucket:
+#        - the Windows installer, then the Playwright E2E suite against it
+#        - the Linux AppImage + deb + rpm, and starts the packaged backend
+#        - the macOS .dmg + .zip for Apple silicon (arm64) and Intel (x64),
+#          when the variable CATALASE_BUILD_MAC is "true"
+#      Each build writes only to a STAGING bucket and records a SHA-256 digest
+#      of what it staged.
+#   3. publishes (job "gate"): checks every staged file against its digest,
+#      then copies installers and blockmaps to the private release bucket
+#      behind the gate (Catalase-Website repo, services/gate), installers
+#      first and feeds last. An alpha publishes straight away (environment
+#      gate-alpha); beta, rc and stable wait for a reviewer (gate-release).
+#   4. drafts a GitHub release that carries the release notes
+#      (release/RELEASE_NOTES_<version>.md) and SHA256SUMS.txt only.
+#      Installers are deliberately NOT attached: a public release asset would
+#      bypass the gate, and the job fails if anything else is about to be
+#      attached. See release/GATED-DISTRIBUTION.md and docs/RELEASING.md.
+#   5. optionally updates the Homebrew tap (variable CATALASE_HOMEBREW_TAP).
+#
+# A pull request that touches the packaging files, and a manual run from a
+# branch, are a DRY RUN: everything is built and checked, nothing is signed
+# with release secrets, staged or published.
+#
+# SECURITY MODEL (keep it when you edit this file)
+#   - The workflow token is read-only. Only the "release" job may write.
+#   - Every third-party action is pinned to a commit SHA (apps/desktop/scripts/
+#     check-workflows.js fails the build otherwise; Dependabot bumps them).
+#   - Checkouts do not keep the token (persist-credentials: false).
+#   - Build jobs run repository code. They hold the signing secrets and a
+#     token for the STAGING bucket only, as secrets of the environment
+#     "release-build", and only on a real release. They never hold the
+#     release-bucket token, so a compromised build cannot replace a published
+#     installer or feed.
+#   - The publish job holds the release-bucket token, as secrets of the
+#     gate-alpha / gate-release environment. It checks out only the release
+#     scripts and treats everything it downloads as data until its digest
+#     matches what the build recorded.
+#   - Dependencies are installed in a step of their own, before the step that
+#     receives signing secrets.
+#
+# SETUP (Settings > Environments, Variables, Secrets)
+#   Variables: CATALASE_GATE_URL, R2_ACCOUNT_ID, R2_BUCKET (release),
+#              R2_STAGING_BUCKET, CATALASE_SIGNING (azure|cert, Windows,
+#              optional), CATALASE_BUILD_MAC (true to build macOS),
+#              CATALASE_MAC_SIGNING (true to sign and notarize macOS),
+#              CATALASE_HOMEBREW_TAP (owner/homebrew-name, optional),
+#              CATALASE_E2E_REPO, CATALASE_E2E_REQUIRED (optional).
+#   Environment release-build (secrets): R2_STAGING_ACCESS_KEY_ID,
+#              R2_STAGING_SECRET_ACCESS_KEY (an R2 token limited to the
+#              staging bucket), the Windows signing secrets (AZURE_* or
+#              WIN_CSC_*), and for macOS MAC_CERT_P12, MAC_CERT_PASSWORD,
+#              APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID.
+#   Environments gate-alpha (no reviewers) and gate-release (reviewers), each
+#              with secrets R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (the
+#              release bucket) and the staging pair above (to read and clean up).
+#   Environment homebrew-tap (secret): HOMEBREW_TAP_DEPLOY_KEY, a deploy key
+#              with write access to the tap repository only.
+#   Repository secret E2E_REPO_TOKEN (read access to the test repo).
+#   Put a lifecycle rule on the staging bucket that deletes objects after
+#   7 days. Full list and reasons: docs/RELEASING.md.
+
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "apps/desktop/electron-builder.config.js"
+      - "apps/desktop/package.json"
+      - "apps/desktop/package-lock.json"
+      - "apps/desktop/scripts/artifact-names.js"
+      - "packages/ai-backend/build_ai_backend.py"
+      - "packages/ai-backend/ai-backend.spec"
+      - "packages/ai-backend/requirements.txt"
+      - "release/**"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and check everything, publish nothing. Untick it on a tag ref to publish that tag."
+        type: boolean
+        default: true
 
-# One tag, one release. Push a tag that equals package.json's version
-# (for example v1.0.0-alpha.6) and this workflow:
-#   1. checks the tag, package.json and the backend agree, and runs every
-#      gate in ci.yml (lint, backend tests, secret scan, extension build,
-#      desktop tests and the Electron smoke test)
-#   2. builds the Windows installer (signed when signing is configured) and runs
-#      the Playwright E2E suite (catalase-test repo) against it before staging
-#   3. builds the Linux AppImage + deb + rpm and starts the packaged backend
-#   4. publishes installers, blockmaps and update feeds to the private R2
-#      bucket behind the gate (the Catalase-Website repo, services/gate), installers first and feeds
-#      last. Registered users download and update through the gate; nothing
-#      is public. An alpha publishes straight away (environment gate-alpha);
-#      beta, rc and stable wait for a reviewer (environment gate-release).
-#   5. drafts a GitHub release that carries the release notes
-#      (release/RELEASE_NOTES_<version>.md) and SHA256SUMS.txt only. Releases
-#      are gated: installers are deliberately NOT attached, because a public
-#      release asset would bypass the gate, and the job fails if anything else
-#      is about to be attached. See release/GATED-DISTRIBUTION.md and
-#      docs/RELEASING.md.
-#
-# Needs the repository variable CATALASE_GATE_URL (the gate's origin), the
-# variables R2_ACCOUNT_ID and R2_BUCKET, and the secrets R2_ACCESS_KEY_ID and
-# R2_SECRET_ACCESS_KEY. The gate itself lives in the website repo; its
-# services/gate/README.md lists the one-time setup.
-#
-# SIGNING (Windows) is off until you set the repository variable
-# CATALASE_SIGNING to "azure" or "cert" -- see docs/RELEASING.md for the
-# variables and secrets each needs. Unsigned builds still work; Windows
-# SmartScreen will show "unknown publisher". macOS is not built.
+# A tag is never cancelled half way through publishing; a newer push to a pull
+# request cancels the older dry run.
+concurrency:
+  group: release-${{ github.event_name == 'pull_request' && github.ref || github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
-  contents: write
-
-env:
-  CATALASE_SIGNING: ${{ vars.CATALASE_SIGNING }}
+  contents: read
 
 jobs:
-  # The same gates a pull request must pass. Nothing is built unless they do.
+  # The same gates a pull request must pass. A pull request already runs ci.yml
+  # on its own, so it is called here for tags and manual runs only.
   ci:
     name: CI gates
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
     uses: ./.github/workflows/ci.yml
 
   check:
     name: Version + tests
+    # A fork's pull request gets no secrets and no release run.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
       label: ${{ steps.meta.outputs.label }}
       version: ${{ steps.meta.outputs.version }}
+      channel: ${{ steps.meta.outputs.channel }}
+      publish: ${{ steps.meta.outputs.publish }}
+      gate_environment: ${{ steps.meta.outputs.gate_environment }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24.18.0"
       - name: Tag, package.json and backend versions agree
@@ -65,7 +131,7 @@ jobs:
       # Official builds carry the gate's URL as their update feed. Without it
       # the build has no feed, and the publish step has nothing to publish.
       - name: The gate is configured
-        if: startsWith(github.ref, 'refs/tags/')
+        if: github.ref_type == 'tag'
         env:
           GATE_URL: ${{ vars.CATALASE_GATE_URL }}
         run: |
@@ -73,17 +139,37 @@ jobs:
             https://*) ;;
             *) echo "::error::Set the repository variable CATALASE_GATE_URL to the gate origin (https://...). See the website repo's services/gate/README.md."; exit 1 ;;
           esac
+      - name: Workflows are pinned and least-privilege
+        working-directory: apps/desktop
+        run: node scripts/check-workflows.js
       - name: Color tokens clear their WCAG floor
         working-directory: apps/desktop
         run: node scripts/check-contrast.js
       # The name people see (package.json "releaseLabel"), read once so the
-      # release title and notes can never drift from it.
-      - name: Read the release label and version
+      # release title and notes can never drift from it. This step also decides
+      # whether the run publishes: only a tag push, or a manual run on a tag
+      # with "dry run" unticked, ever does.
+      - name: Read the release label, version and mode
         id: meta
         working-directory: apps/desktop
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          DRY_INPUT: ${{ inputs.dry_run }}
         run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
           echo "label=$(node -p "require('./package.json').releaseLabel")" >> "$GITHUB_OUTPUT"
-          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "channel=$(node -p "require('./main/releaseChannel.js').channelOf(require('./package.json').version)")" >> "$GITHUB_OUTPUT"
+          dry=false
+          if [ "$EVENT" = pull_request ] || [ "$REF_TYPE" != tag ]; then dry=true
+          elif [ "$EVENT" = workflow_dispatch ] && [ "$DRY_INPUT" != false ]; then dry=true; fi
+          if [ "$dry" = true ]; then publish=false; else publish=true; fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          case "$version" in *-alpha.*) gate=gate-alpha ;; *) gate=gate-release ;; esac
+          echo "gate_environment=$gate" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Release mode::publish=$publish (dry run: $dry), version $version, gate environment $gate"
       - name: Install
         working-directory: apps/desktop
         run: npm ci --ignore-scripts
@@ -96,14 +182,22 @@ jobs:
   windows:
     name: Windows installer
     needs: [check, ci]
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.ci.result == 'success' || needs.ci.result == 'skipped') }}
     runs-on: windows-latest
     timeout-minutes: 180  # build ~20 min + the E2E suite (up to 90 min)
+    # Signing and staging secrets exist only on a real release (secrets of this
+    # environment). A dry run builds an unsigned installer and cannot stage.
+    environment: ${{ needs.check.outputs.publish == 'true' && 'release-build' || '' }}
+    env:
+      CATALASE_SIGNING: ${{ needs.check.outputs.publish == 'true' && vars.CATALASE_SIGNING || '' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24.18.0"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
 
@@ -120,7 +214,7 @@ jobs:
       # what Defender and SmartScreen tend to flag separately, so sign it first.
       - name: Sign ai-backend.exe (Azure Artifact Signing)
         if: env.CATALASE_SIGNING == 'azure'
-        uses: azure/artifact-signing-action@v2
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
         with:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
@@ -133,6 +227,12 @@ jobs:
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
 
+      # Dependencies first, in a step that holds no secret: their install
+      # scripts run here and cannot read the signing credentials below.
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
       - name: Build installer
         working-directory: apps/desktop
         env:
@@ -142,14 +242,12 @@ jobs:
           CATALASE_AZURE_ACCOUNT: ${{ vars.CATALASE_AZURE_ACCOUNT }}
           CATALASE_AZURE_PROFILE: ${{ vars.CATALASE_AZURE_PROFILE }}
           CATALASE_PUBLISHER_NAME: ${{ vars.CATALASE_PUBLISHER_NAME }}
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: |
-          npm ci
-          npm run dist:win
+          AZURE_TENANT_ID: ${{ needs.check.outputs.publish == 'true' && secrets.AZURE_TENANT_ID || '' }}
+          AZURE_CLIENT_ID: ${{ needs.check.outputs.publish == 'true' && secrets.AZURE_CLIENT_ID || '' }}
+          AZURE_CLIENT_SECRET: ${{ needs.check.outputs.publish == 'true' && secrets.AZURE_CLIENT_SECRET || '' }}
+          WIN_CSC_LINK: ${{ needs.check.outputs.publish == 'true' && secrets.WIN_CSC_LINK || '' }}
+          WIN_CSC_KEY_PASSWORD: ${{ needs.check.outputs.publish == 'true' && secrets.WIN_CSC_KEY_PASSWORD || '' }}
+        run: npm run dist:win
 
       # What the unit tests cannot see: files the packaging rules stripped
       # that the installed app needs at run time.
@@ -197,8 +295,10 @@ jobs:
       # betagalmalabs-cyber/catalase-test and can be changed with the variable CATALASE_E2E_REPO.
       # Without the token the step says so loudly and the release carries on UNTESTED --
       # set the variable CATALASE_E2E_REQUIRED to "true" to make that an error instead.
+      # A pull request's dry run skips it (about an hour, and it needs the token).
       - name: E2E configured?
         id: e2e
+        if: github.event_name != 'pull_request'
         shell: bash
         env:
           TOKEN: ${{ secrets.E2E_REPO_TOKEN }}
@@ -215,11 +315,12 @@ jobs:
 
       - name: Check out the E2E suite
         if: steps.e2e.outputs.run == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: ${{ vars.CATALASE_E2E_REPO || 'betagalmalabs-cyber/catalase-test' }}
           token: ${{ secrets.E2E_REPO_TOKEN }}
           path: e2e
+          persist-credentials: false
 
       - name: Install the built installer
         if: steps.e2e.outputs.run == 'true'
@@ -246,7 +347,7 @@ jobs:
 
       - name: Upload the Playwright report
         if: always() && steps.e2e.outputs.run == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: playwright-report-${{ github.run_id }}
           path: e2e/build/playwright-report/
@@ -258,37 +359,44 @@ jobs:
         run: .\e2e\scripts\Uninstall-Catalase.ps1
 
       # Installers never become Actions artifacts: on a public repo any signed-in
-      # GitHub user can download those. They go to a private staging prefix, and
-      # the gate job promotes them after any required approval.
-      - name: Stage to the private bucket
-        if: startsWith(github.ref, 'refs/tags/')
+      # GitHub user can download those. They go to a private STAGING bucket (a token
+      # that cannot touch the release bucket), and the gate job checks them against
+      # the digest recorded here before it publishes anything.
+      - name: Stage to the private staging bucket
+        if: needs.check.outputs.publish == 'true'
         shell: bash
-        working-directory: apps/desktop/dist
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ vars.R2_BUCKET }}
-        run: |
-          aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" s3 cp . \
-            "s3://${R2_BUCKET}/staging/${GITHUB_RUN_ID}/windows/" --recursive \
-            --exclude "*" --include "*.exe" --include "*.exe.blockmap" --include "*.yml" --exclude "builder-debug.yml" \
-            --exclude "*-unpacked/*"
+          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+        run: bash release/stage.sh --dir apps/desktop/dist --prefix windows --digest-out digest-out/digest-windows.txt
+
+      - name: Record the staged digest
+        if: needs.check.outputs.publish == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: digest-windows
+          path: digest-out/digest-windows.txt
+          retention-days: 3
 
   linux:
     name: Linux installers (AppImage + deb + rpm)
     needs: [check, ci]
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.ci.result == 'success' || needs.ci.result == 'skipped') }}
     # ubuntu-22.04 (glibc 2.35), not ubuntu-latest: a PyInstaller binary only
     # starts on a target whose glibc is >= the build machine's.
     runs-on: ubuntu-22.04
     timeout-minutes: 45
+    environment: ${{ needs.check.outputs.publish == 'true' && 'release-build' || '' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24.18.0"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           # Pinned deliberately. A PyInstaller binary only starts on a
           # target whose glibc is >= the build machine's, so building on a
@@ -311,13 +419,16 @@ jobs:
       - name: Install rpm tooling (the .rpm target needs rpmbuild)
         run: sudo apt-get update && sudo apt-get install -y rpm
 
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
       - name: Build installers
         working-directory: apps/desktop
         env:
           CATALASE_UPDATE_URL: ${{ vars.CATALASE_GATE_URL && format('{0}/v1/updates', vars.CATALASE_GATE_URL) || '' }}
           CATALASE_REQUIRE_GATE: '1'
         run: |
-          npm ci
           npm run build-info
           npm run dist:linux
 
@@ -354,63 +465,189 @@ jobs:
           cat /tmp/backend.log
           exit 1
 
-      # Installers never become Actions artifacts: on a public repo any signed-in
-      # GitHub user can download those. They go to a private staging prefix, and
-      # the gate job promotes them after any required approval.
-      - name: Stage to the private bucket
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        working-directory: apps/desktop/dist
+      # Staged to the private staging bucket only; see the Windows job.
+      - name: Stage to the private staging bucket
+        if: needs.check.outputs.publish == 'true'
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
           R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_BUCKET: ${{ vars.R2_BUCKET }}
-        run: |
-          aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" s3 cp . \
-            "s3://${R2_BUCKET}/staging/${GITHUB_RUN_ID}/linux/" --recursive \
-            --exclude "*" --include "*.AppImage" --include "*.deb" --include "*.rpm" --include "*.yml" --exclude "builder-debug.yml" \
-            --exclude "*-unpacked/*"
+          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+        run: bash release/stage.sh --dir apps/desktop/dist --prefix linux --digest-out digest-out/digest-linux.txt
 
-  # Installers and feeds go to the private bucket. The environment decides
-  # who must approve: gate-alpha has no reviewers, gate-release requires them
-  # (configure both under Settings > Environments).
+      - name: Record the staged digest
+        if: needs.check.outputs.publish == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: digest-linux
+          path: digest-out/digest-linux.txt
+          retention-days: 3
+
+  # macOS, one native runner per CPU: the frozen backend cannot be cross-compiled
+  # (release/build-release-mac.sh), so Apple silicon builds on arm64 and Intel on
+  # an Intel runner. macos-26-intel is GitHub's x64 image; Apple is retiring Intel,
+  # so expect to drop the x64 row some day. Off until CATALASE_BUILD_MAC is "true":
+  # turn it on after a pull request's dry run has passed on both runners.
+  # Mac updates are not enabled in the app yet, so no feed is staged: only the
+  # .dmg, .zip and blockmaps.
+  mac:
+    name: macOS ${{ matrix.arch }}
+    needs: [check, ci]
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.ci.result == 'success' || needs.ci.result == 'skipped') && vars.CATALASE_BUILD_MAC == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-26 }
+          - { arch: x64, runner: macos-26-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    environment: ${{ needs.check.outputs.publish == 'true' && 'release-build' || '' }}
+    env:
+      # Signing only on a real release and only when asked for.
+      SIGN_MAC: ${{ needs.check.outputs.publish == 'true' && vars.CATALASE_MAC_SIGNING == 'true' && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.18.0"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      # No secret in these two steps: the backend is frozen and the
+      # dependencies installed before anything can read a certificate.
+      - name: Freeze the ai-backend (${{ matrix.arch }})
+        run: bash release/build-release-mac.sh --arch ${{ matrix.arch }} --backend-only
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Import the signing certificate
+        if: env.SIGN_MAC == 'true'
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+        run: bash release/mac-keychain.sh import
+
+      - name: Build the app (${{ matrix.arch }})
+        env:
+          CATALASE_GATE_URL: ${{ vars.CATALASE_GATE_URL }}
+          CATALASE_SKIP_NPM_CI: '1'
+          APPLE_ID: ${{ env.SIGN_MAC == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ env.SIGN_MAC == 'true' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ env.SIGN_MAC == 'true' && secrets.APPLE_TEAM_ID || '' }}
+        run: |
+          set -euo pipefail
+          if [ "$SIGN_MAC" = true ]; then SIGN=--sign; else SIGN=; fi
+          bash release/build-release-mac.sh --arch ${{ matrix.arch }} --out "$RUNNER_TEMP/mac-out" $SIGN
+
+      - name: Remove the signing keychain
+        if: always() && env.SIGN_MAC == 'true'
+        run: bash release/mac-keychain.sh delete
+
+      - name: Release file names follow the convention
+        run: node apps/desktop/scripts/artifact-names.js "$RUNNER_TEMP/mac-out" --version "$(node -p "require('./apps/desktop/package.json').version")"
+
+      - name: Stage to the private staging bucket
+        if: needs.check.outputs.publish == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+        run: bash release/stage.sh --dir "$RUNNER_TEMP/mac-out" --prefix mac-${{ matrix.arch }} --no-feeds --digest-out digest-out/digest-mac-${{ matrix.arch }}.txt
+
+      - name: Record the staged digest
+        if: needs.check.outputs.publish == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: digest-mac-${{ matrix.arch }}
+          path: digest-out/digest-mac-${{ matrix.arch }}.txt
+          retention-days: 3
+
+  # Installers and feeds move from the staging bucket to the private release
+  # bucket. The environment decides who must approve: gate-alpha has no
+  # reviewers, gate-release requires them. This job holds the only token that
+  # can write the release bucket, checks out only the release scripts, and
+  # refuses any staged file that does not match the digest its build recorded.
   gate:
     name: Publish to the gate (R2)
-    needs: [check, ci, windows, linux]
+    needs: [check, ci, windows, linux, mac]
+    if: >-
+      ${{ !cancelled() && needs.check.outputs.publish == 'true'
+      && needs.windows.result == 'success' && needs.linux.result == 'success'
+      && (needs.mac.result == 'success' || needs.mac.result == 'skipped')
+      && (needs.ci.result == 'success' || needs.ci.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    if: startsWith(github.ref, 'refs/tags/')
-    environment: ${{ contains(github.ref_name, '-alpha.') && 'gate-alpha' || 'gate-release' }}
+    environment: ${{ needs.check.outputs.gate_environment }}
     env:
       R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-      R2_BUCKET: ${{ vars.R2_BUCKET }}
-      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Fetch the staged build
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /release/
+            /apps/desktop/package.json
+            /apps/desktop/electron-builder.config.js
+            /apps/desktop/main/releaseChannel.js
+            /apps/desktop/scripts/artifact-names.js
+            /apps/desktop/scripts/gatedUpdateUrl.js
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.18.0"
+      - name: Fetch the digests the builds recorded
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+      - name: Fetch the staged builds and check each against its digest
         env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
+          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+          MAC_RESULT: ${{ needs.mac.result }}
         run: |
+          set -euo pipefail
           EP="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
-          mkdir artifacts
-          for os in windows linux; do
-            aws --endpoint-url "$EP" s3 cp "s3://${R2_BUCKET}/staging/${GITHUB_RUN_ID}/$os/" artifacts/ --recursive
+          want="windows linux"
+          if [ "$MAC_RESULT" = success ]; then want="$want mac-arm64 mac-x64"; fi
+          mkdir -p stage artifacts
+          for p in $want; do
+            test -f "digests/digest-$p.txt" || { echo "::error::No digest was recorded for $p, so it cannot be published."; exit 1; }
+            mkdir -p "stage/$p"
+            aws --endpoint-url "$EP" s3 cp "s3://${R2_STAGING_BUCKET}/staging/${GITHUB_RUN_ID}/$p/" "stage/$p/" --recursive --no-progress
+            got="$(bash release/manifest-digest.sh "stage/$p")"
+            exp="$(tr -d '[:space:]' < "digests/digest-$p.txt")"
+            if [ "$got" != "$exp" ]; then echo "::error::$p: the staged files do not match the digest the build recorded ($got, expected $exp). Nothing is published."; exit 1; fi
+            echo "ok $p digest $got"
+            cp -n stage/"$p"/* artifacts/
           done
           ls -l artifacts
       - name: Every file follows the naming convention
         run: node apps/desktop/scripts/artifact-names.js artifacts --version "${{ needs.check.outputs.version }}"
       - name: Publish (installers first, feeds last)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
         run: bash release/publish-r2.sh --dir artifacts --label "${{ needs.check.outputs.label }}" --version "${{ needs.check.outputs.version }}"
       # The public GitHub release gets checksums only, as the one artifact that is safe to share.
       - name: Checksums for the GitHub release
         working-directory: artifacts
         run: |
-          sha256sum *.exe *.AppImage *.deb *.rpm > SHA256SUMS.txt
+          shopt -s nullglob
+          sha256sum *.exe *.AppImage *.deb *.rpm *.dmg > SHA256SUMS.txt
           cat SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: checksums
           path: artifacts/SHA256SUMS.txt
@@ -429,18 +666,31 @@ jobs:
       - name: Remove the staged copy
         if: always()
         env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
-        run: aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" s3 rm "s3://${R2_BUCKET}/staging/${GITHUB_RUN_ID}/" --recursive
+          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+        run: aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" s3 rm "s3://${R2_STAGING_BUCKET}/staging/${GITHUB_RUN_ID}/" --recursive
 
+  # The only job with a write token. It needs the release notes and the
+  # checksums, nothing else.
   release:
     name: Draft GitHub Release (release notes and checksums only)
-    needs: [check, ci, windows, linux, gate]
+    needs: [check, gate]
+    if: ${{ !cancelled() && needs.gate.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /release/
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: checksums
           path: artifacts
@@ -463,7 +713,7 @@ jobs:
             esac
           done
 
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: |
             artifacts/RELEASE_NOTES.md
@@ -487,10 +737,64 @@ jobs:
             SmartScreen shows "Windows protected your PC": choose
             **More info**, then **Run anyway**.
 
+            ${{ vars.CATALASE_BUILD_MAC == 'true' && '**macOS:** open the .dmg for your Mac: mac-arm64 for Apple silicon, mac-x64 for Intel. An unsigned build is blocked on first launch: right-click the app and choose Open (details in docs/INSTALLING.md).' || '**macOS:** not included in this release.' }}
+
             **Linux:** use the `.AppImage` (updates itself), the `.deb`
             (Debian, Ubuntu) or the `.rpm` (Fedora, RHEL, openSUSE). The
             packages update by downloading the next release.
 
             The installed app updates itself once you activate updates:
             Settings, About, Activate updates. Details: docs/INSTALLING.md.
-            macOS is not included. Building from source needs no registration.
+            Building from source needs no registration.
+
+  # Optional: a Homebrew cask in your tap, rendered from the published checksums.
+  # Off until the variable CATALASE_HOMEBREW_TAP is set. Downloads through
+  # the gate need a download token that the gate does not issue yet (see
+  # docs/RELEASING.md, "Homebrew"), so enable it together with that.
+  publish-homebrew:
+    name: Update the Homebrew tap
+    needs: [check, gate]
+    if: ${{ !cancelled() && needs.gate.result == 'success' && vars.CATALASE_BUILD_MAC == 'true' && vars.CATALASE_HOMEBREW_TAP != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: homebrew-tap
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            /release/
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: checksums
+          path: artifacts
+      - name: Render the cask and push it to the tap
+        env:
+          DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          TAP: ${{ vars.CATALASE_HOMEBREW_TAP }}
+          VERSION: ${{ needs.check.outputs.version }}
+          CHANNEL: ${{ needs.check.outputs.channel }}
+          GATE_URL: ${{ vars.CATALASE_GATE_URL }}
+          SIGNED: ${{ vars.CATALASE_MAC_SIGNING }}
+        run: |
+          set -euo pipefail
+          case "$CHANNEL" in stable) TOKEN=catalase ;; *) TOKEN="catalase@$CHANNEL" ;; esac
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_KEY" > "$HOME/.ssh/tap_key"; chmod 600 "$HOME/.ssh/tap_key"
+          # GitHub's published ed25519 host key, so the connection is verified rather than trusted on first use.
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$HOME/.ssh/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $HOME/.ssh/tap_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts"
+          git clone --depth 1 "git@github.com:${TAP}.git" tap
+          mkdir -p tap/Casks
+          if [ "$SIGNED" = true ]; then UNSIGNED=; else UNSIGNED=--unsigned; fi
+          bash release/render-cask.sh --version "$VERSION" --sums artifacts/SHA256SUMS.txt --token "$TOKEN" --gate-url "$GATE_URL" $UNSIGNED --out "tap/Casks/$TOKEN.rb"
+          cat "tap/Casks/$TOKEN.rb"
+          cd tap
+          git config user.name "catalase-release"
+          git config user.email "noreply@catalase.dev"
+          git add Casks
+          if git diff --cached --quiet; then echo "The cask is already up to date."; exit 0; fi
+          git commit -m "catalase ${VERSION}"
+          git push origin HEAD

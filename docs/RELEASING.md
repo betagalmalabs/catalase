@@ -23,14 +23,96 @@ To bump: edit the three values, then tag and push:
 
 ## What the workflow does
 
-`.github/workflows/release.yml`: version check and tests, Windows installer,
-Linux AppImage + deb + rpm (with a live `/health` check of the packaged backend),
-then **publishes to the gate** (`release/publish-r2.sh`: installers and
-blockmaps first, update feeds last) and drafts a GitHub release that carries the release notes
-(`release/RELEASE_NOTES_<version>.md`, required: the job fails without it) and `SHA256SUMS.txt` only. Releases are
-gated, so installers are never attached to GitHub: a public asset would bypass the gate, and the job fails if anything
-else is about to be attached. An alpha publishes straight away; beta, rc and
-stable wait for approval (the `gate-release` environment).
+`.github/workflows/release.yml` runs these jobs for a `v*` tag:
+
+1. **check** (and **ci**, the gates in `ci.yml`): tag, `package.json` and backend versions agree; the workflows pass
+   `npm run check:workflows`; contrast check; main-process tests.
+2. **windows**, **linux** and, if switched on, **mac** (Apple silicon and Intel): build, check the packaged app, run
+   the Playwright E2E suite on Windows (below), then stage the files in the **staging** bucket and record a SHA-256
+   digest of exactly what was staged. These jobs never see the release bucket.
+3. **gate**: downloads each staged build, refuses it unless it matches the recorded digest, checks the file names,
+   then publishes to the release bucket behind the gate (`release/publish-r2.sh`: installers and blockmaps first,
+   update feeds last), and finally checks that the gate still refuses anonymous requests. An alpha publishes straight
+   away (environment `gate-alpha`); beta, rc and stable wait for a reviewer (`gate-release`).
+4. **release**: drafts a GitHub release that carries the release notes
+   (`release/RELEASE_NOTES_<version>.md`, required: the job fails without it) and `SHA256SUMS.txt` only. Releases are
+   gated, so installers are never attached to GitHub: a public asset would bypass the gate, and the job fails if
+   anything else is about to be attached.
+5. **publish-homebrew** (optional, off by default): see Homebrew below.
+
+### Security model
+
+| Rule | Why |
+| --- | --- |
+| The workflow token is read-only; only the `release` job gets `contents: write`. | A compromised step cannot push code or move tags. |
+| Every third-party action is pinned to a commit SHA, and every checkout sets `persist-credentials: false`. | A moved tag, or a token left in `.git/config`, cannot be used by later steps. `npm run check:workflows` enforces it. |
+| Build jobs hold the signing secrets and a token for the **staging** bucket only, as secrets of the `release-build` environment, and only on a real release. | They run repository code and npm packages. If one is compromised, it cannot replace a published installer or feed. |
+| Only the `gate` job holds the release-bucket token (environments `gate-alpha` and `gate-release`). It checks out only the release scripts. | Nothing it downloads runs; it is data until its digest matches. |
+| Dependencies are installed in a step of their own (`npm ci --ignore-scripts` for checks), before the step that receives signing secrets. | Install scripts never see the secrets. |
+| Pull requests and manual runs from a branch are dry runs. | Fork code never reaches a secret. |
+
+Windows signing stays inside electron-builder on purpose. Signing after the build would change the installer, and
+the update feed's `sha512` and blockmap would no longer match it.
+
+### One-time setup
+
+Create these in the repository settings. Move the signing secrets out of the repository secrets into the
+`release-build` environment, or the isolation above is not real.
+
+| Where | Name | What |
+| --- | --- | --- |
+| Variables | `CATALASE_GATE_URL`, `R2_ACCOUNT_ID`, `R2_BUCKET` | As before. `R2_BUCKET` is the release bucket. |
+| Variables | `R2_STAGING_BUCKET` | A second, private bucket for builds on their way to the gate. |
+| Variables | `CATALASE_BUILD_MAC` | `true` to build macOS (see below). Unset: no macOS build. |
+| Variables | `CATALASE_MAC_SIGNING` | `true` once the macOS secrets below exist. |
+| Variables | `CATALASE_HOMEBREW_TAP` | `owner/homebrew-name` of your tap (optional). |
+| Variables | `CATALASE_SIGNING`, `CATALASE_AZURE_*`, `CATALASE_PUBLISHER_NAME`, `CATALASE_E2E_*` | As before. |
+| Environment `release-build` | `R2_STAGING_ACCESS_KEY_ID`, `R2_STAGING_SECRET_ACCESS_KEY` | An R2 token limited to the staging bucket. |
+| Environment `release-build` | `AZURE_*` or `WIN_CSC_*` | The Windows signing secrets. |
+| Environment `release-build` | `MAC_CERT_P12`, `MAC_CERT_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | macOS signing and notarization (optional). |
+| Environments `gate-alpha` (no reviewers), `gate-release` (reviewers) | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | The release-bucket token, plus the staging pair so the job can read and clean up. |
+| Environment `homebrew-tap` | `HOMEBREW_TAP_DEPLOY_KEY` | A deploy key with write access to the tap repository only (optional). |
+| Repository secret | `E2E_REPO_TOKEN` | Read access to the test repo. |
+
+Give the staging bucket a lifecycle rule that deletes objects after 7 days. The `gate` job removes its own run's
+files, but a failed run leaves them behind. Builds used to be staged under `staging/<run>/` in the release bucket;
+that prefix is no longer written, and the release-bucket token no longer needs to reach it.
+
+### Dry runs
+
+A pull request that touches the packaging files runs the whole workflow as a dry run: it builds and checks
+everything, signs nothing with release secrets, and stages and publishes nothing. To dry-run any branch, use
+**Actions > Release > Run workflow**; the box is ticked by default. On a tag ref, untick it to publish that tag.
+Do a dry run before the first real run after any change to this file.
+
+### macOS
+
+Off until the variable `CATALASE_BUILD_MAC` is `true`. Do a dry run first: the macOS build has not run on GitHub
+runners yet. It builds Apple silicon on `macos-26` and Intel on `macos-26-intel`, each natively, because the Python
+backend cannot be cross-compiled. Both need macOS 13 or newer (Electron 45). GitHub is phasing out Intel
+runners: `macos-15-intel` is the last x86_64 image and is supported until August 2027, so Intel builds end then.
+Change the runner in the matrix if `macos-26-intel` goes first. Unsigned builds work, but the first launch needs right-click > Open, and the app does not update
+itself on macOS. Signing and notarization use `release/mac-keychain.sh` with the `MAC_*` and `APPLE_*` secrets.
+
+### Homebrew
+
+`release/render-cask.sh` writes a cask (`catalase`, `catalase@beta`, `catalase@alpha`) from the published
+`SHA256SUMS.txt`, and the `publish-homebrew` job pushes it to your tap. It is off until `CATALASE_HOMEBREW_TAP` is
+set, and it needs both macOS builds.
+
+Downloads go through the gate, so `brew install` must send a token. The cask reads `HOMEBREW_CATALASE_TOKEN`. **The
+gate does not issue such a token yet** (a personal download token a signed-in user can create, accepted by
+`/v1/downloads`), so until it does, `brew install` gets a 401. Build that first, then turn the job on.
+
+### Maintaining the workflows
+
+- `npm run check:workflows` (run by the `check` job and by `npm run test:main`) fails on an action that is not pinned
+  to a full commit SHA, a workflow without a top-level `permissions:`, or a checkout that keeps its token.
+- `.github/dependabot.yml` opens a weekly pull request for each new action version; the pull request changes the
+  SHA and the version comment together. Read the action's release notes before merging.
+- `publish-release.yml` is the older route (it copies assets of a published GitHub release to R2). Releases now
+  carry no installers, and it uses the release-bucket secrets outside the gated flow. It is superseded by the
+  `gate` job; delete it once you have confirmed you do not use it.
 
 ### UI-level E2E (Playwright)
 
@@ -102,7 +184,7 @@ app's back.
   The gate is a Cloudflare Worker that streams the files from the private bucket; its database lives on the same
   server as the catalase.dev web server.
 - Never attach installers to the GitHub release, never upload them as Actions
-  artifacts (the workflow stages them in the private bucket instead) and never
+  artifacts (the workflow stages them in the private staging bucket instead) and never
   make the bucket public: each would bypass the gate. After the first release,
   run `scripts/verify-gating.sh` from the website repo's `services/gate`.
 - Release file names must not contain spaces (set in the builder config).
