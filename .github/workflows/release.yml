@@ -46,12 +46,13 @@ name: Release
 #     receives signing secrets.
 #
 # SETUP (Settings > Environments, Variables, Secrets)
-#   Variables: CATALASE_GATE_URL, R2_ACCOUNT_ID, R2_BUCKET (release),
-#              R2_STAGING_BUCKET, CATALASE_SIGNING (azure|cert, Windows,
+#   Variables: CATALASE_GATE_URL, CATALASE_SIGNING (azure|cert, Windows,
 #              optional), CATALASE_BUILD_MAC (true to build macOS),
 #              CATALASE_MAC_SIGNING (true to sign and notarize macOS),
 #              CATALASE_HOMEBREW_TAP (owner/homebrew-name, optional),
 #              CATALASE_E2E_REPO, CATALASE_E2E_REQUIRED (optional).
+#   Repository secrets: R2_ACCOUNT_ID, R2_BUCKET (release), R2_STAGING_BUCKET.
+#              These are secrets, not variables, so the log masks them from the first line.
 #   Environment release-build (secrets): R2_STAGING_ACCESS_KEY_ID,
 #              R2_STAGING_SECRET_ACCESS_KEY (an R2 token limited to the
 #              staging bucket), the Windows signing secrets (AZURE_* or
@@ -193,13 +194,13 @@ jobs:
     env:
       CATALASE_SIGNING: ${{ needs.check.outputs.publish == 'true' && vars.CATALASE_SIGNING || '' }}
     steps:
-      # Repository variables are not masked in logs the way secrets are, and this repository's logs are public.
+      # R2_* are secrets, so the log masks them already; this adds the masks explicitly for anything derived from them. Logs are public.
       - name: Mask storage identifiers in logs
         shell: bash
         env:
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
-          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
           for v in "$R2_ACCOUNT_ID" "$R2_STAGING_BUCKET" "$R2_BUCKET"; do
             if [ -n "$v" ]; then echo "::add-mask::$v"; fi
@@ -381,8 +382,8 @@ jobs:
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
         run: bash release/stage.sh --dir apps/desktop/dist --prefix windows --digest-out digest-out/digest-windows.txt
 
       - name: Record the staged digest
@@ -403,13 +404,13 @@ jobs:
     timeout-minutes: 45
     environment: ${{ needs.check.outputs.publish == 'true' && 'release-build' || '' }}
     steps:
-      # Repository variables are not masked in logs the way secrets are, and this repository's logs are public.
+      # R2_* are secrets, so the log masks them already; this adds the masks explicitly for anything derived from them. Logs are public.
       - name: Mask storage identifiers in logs
         shell: bash
         env:
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
-          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
           for v in "$R2_ACCOUNT_ID" "$R2_STAGING_BUCKET" "$R2_BUCKET"; do
             if [ -n "$v" ]; then echo "::add-mask::$v"; fi
@@ -495,8 +496,8 @@ jobs:
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
         run: bash release/stage.sh --dir apps/desktop/dist --prefix linux --digest-out digest-out/digest-linux.txt
 
       - name: Record the staged digest
@@ -531,13 +532,13 @@ jobs:
       # Signing only on a real release and only when asked for.
       SIGN_MAC: ${{ needs.check.outputs.publish == 'true' && vars.CATALASE_MAC_SIGNING == 'true' && 'true' || 'false' }}
     steps:
-      # Repository variables are not masked in logs the way secrets are, and this repository's logs are public.
+      # R2_* are secrets, so the log masks them already; this adds the masks explicitly for anything derived from them. Logs are public.
       - name: Mask storage identifiers in logs
         shell: bash
         env:
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
-          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
           for v in "$R2_ACCOUNT_ID" "$R2_STAGING_BUCKET" "$R2_BUCKET"; do
             if [ -n "$v" ]; then echo "::add-mask::$v"; fi
@@ -591,8 +592,8 @@ jobs:
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
         run: bash release/stage.sh --dir "$RUNNER_TEMP/mac-out" --prefix mac-${{ matrix.arch }} --no-feeds --digest-out digest-out/digest-mac-${{ matrix.arch }}.txt
 
       - name: Record the staged digest
@@ -620,15 +621,15 @@ jobs:
     timeout-minutes: 30
     environment: ${{ needs.check.outputs.gate_environment }}
     env:
-      R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
     steps:
-      # Repository variables are not masked in logs the way secrets are, and this repository's logs are public.
+      # R2_* are secrets, so the log masks them already; this adds the masks explicitly for anything derived from them. Logs are public.
       - name: Mask storage identifiers in logs
         shell: bash
         env:
-          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
-          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
-          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
           for v in "$R2_ACCOUNT_ID" "$R2_STAGING_BUCKET" "$R2_BUCKET"; do
             if [ -n "$v" ]; then echo "::add-mask::$v"; fi
@@ -659,7 +660,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
-          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
           MAC_RESULT: ${{ needs.mac.result }}
         run: |
           set -euo pipefail
@@ -684,7 +685,7 @@ jobs:
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: bash release/publish-r2.sh --dir artifacts --label "${{ needs.check.outputs.label }}" --version "${{ needs.check.outputs.version }}"
       # The public GitHub release gets checksums only, as the one artifact that is safe to share.
       - name: Checksums for the GitHub release
@@ -715,7 +716,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
-          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
         run: aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" s3 rm "s3://${R2_STAGING_BUCKET}/staging/${GITHUB_RUN_ID}/" --recursive
 
   # The only job with a write token. It needs the release notes and the

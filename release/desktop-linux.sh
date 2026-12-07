@@ -16,7 +16,7 @@ command -v rpmbuild >/dev/null || { echo "rpmbuild not found. Install the 'rpm' 
 
 if [[ "${1:-}" == "--rebuild-backend" || ! -x "$BACKEND_BIN" ]]; then
   step "Building the AI backend"
-  "$ROOT/release/backend-linux.sh"
+  bash "$ROOT/release/backend-linux.sh"
 else
   echo "Using existing backend: $BACKEND_BIN"
 fi
@@ -34,5 +34,5 @@ npm run dist:linux
 step "Done"
 cd dist
 ls -lh *.AppImage *.deb *.rpm alpha-linux.yml 2>/dev/null || ls -lh
-"$ROOT/release/make-checksums.sh" "$DESKTOP/dist"
+bash "$ROOT/release/make-checksums.sh" "$DESKTOP/dist"
 echo; echo "Output folder: $DESKTOP/dist"

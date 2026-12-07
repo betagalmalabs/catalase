@@ -175,7 +175,7 @@ if [[ $SIGN -eq 1 ]]; then for d in dist-mac/*.dmg; do xcrun stapler validate "$
 # ---- Collect, checksum -----------------------------------------------------------------------------------------
 step "Copying to $OUT"
 find dist-mac -maxdepth 1 -type f \( -name '*.dmg' -o -name '*.zip' -o -name '*.blockmap' -o -name '*.yml' \) ! -name builder-debug.yml -exec cp -f {} "$OUT/" \;
-"$ROOT/release/make-checksums.sh" "$OUT"
+bash "$ROOT/release/make-checksums.sh" "$OUT"
 step "Done"
 ls -lh "$OUT"
 echo; echo "Output folder: $OUT"

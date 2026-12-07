@@ -50,7 +50,7 @@ To bump: edit the three values, then tag and push:
 | Only the `gate` job holds the release-bucket token (environments `gate-alpha` and `gate-release`). It checks out only the release scripts. | Nothing it downloads runs; it is data until its digest matches. |
 | Dependencies are installed in a step of their own (`npm ci --ignore-scripts` for checks), before the step that receives signing secrets. | Install scripts never see the secrets. |
 | Pull requests and manual runs from a branch are dry runs. | Fork code never reaches a secret. |
-| Jobs that use the bucket mask the R2 account id and bucket names (`::add-mask::`) before anything else runs. | Repository variables are not masked like secrets, and this repository's Actions logs are public. |
+| The R2 account id and bucket names are repository secrets, and jobs that use them also `::add-mask::` them first. | This repository's Actions logs are public. A repository variable is printed unmasked, even in the step that masks it. |
 
 Windows signing stays inside electron-builder on purpose. Signing after the build would change the installer, and
 the update feed's `sha512` and blockmap would no longer match it.
@@ -62,8 +62,8 @@ Create these in the repository settings. Move the signing secrets out of the rep
 
 | Where | Name | What |
 | --- | --- | --- |
-| Variables | `CATALASE_GATE_URL`, `R2_ACCOUNT_ID`, `R2_BUCKET` | As before. `R2_BUCKET` is the release bucket. |
-| Variables | `R2_STAGING_BUCKET` | A second, private bucket for builds on their way to the gate. |
+| Variables | `CATALASE_GATE_URL` | The gate origin. |
+| Repository **secrets** | `R2_ACCOUNT_ID`, `R2_BUCKET` (release bucket), `R2_STAGING_BUCKET` (a second, private bucket for builds on their way to the gate) | Secrets, not variables: Actions masks a secret everywhere in the log, but prints a variable as plain text in the header of the very step that tries to mask it. |
 | Variables | `CATALASE_BUILD_MAC` | `true` to build macOS (see below). Unset: no macOS build. |
 | Variables | `CATALASE_MAC_SIGNING` | `true` once the macOS secrets below exist. |
 | Variables | `CATALASE_HOMEBREW_TAP` | `owner/homebrew-name` of your tap (optional). |
