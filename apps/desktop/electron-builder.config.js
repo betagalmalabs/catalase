@@ -199,7 +199,9 @@ module.exports = {
     ...(require('node:fs').existsSync(require('node:path').join(__dirname, 'build', 'icon.icns')) ? { icon: 'build/icon.icns' } : {}),
     ...macSigning(),
   },
-  // The .deb and .rpm names are literal for the reason given under linux below.
+  // The AppImage, .deb and .rpm names are literal: electron-builder expands ${arch} to x86_64 (AppImage, rpm) and
+  // amd64 (deb), and the convention says x64. Linux builds are x64 only today.
+  appImage: { artifactName: 'Catalase-${version}-linux-x64.${ext}' },
   deb: { artifactName: 'Catalase-${version}-linux-x64.${ext}' },
   rpm: { artifactName: 'Catalase-${version}-linux-x64.${ext}' },
   linux: {

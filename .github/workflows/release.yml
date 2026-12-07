@@ -159,15 +159,17 @@ jobs:
         run: |
           set -euo pipefail
           version="$(node -p "require('./package.json').version")"
-          echo "label=$(node -p "require('./package.json').releaseLabel")" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "channel=$(node -p "require('./main/releaseChannel.js').channelOf(require('./package.json').version)")" >> "$GITHUB_OUTPUT"
+          {
+            echo "label=$(node -p "require('./package.json').releaseLabel")"
+            echo "version=$version"
+            echo "channel=$(node -p "require('./main/releaseChannel.js').channelOf(require('./package.json').version)")"
+          } >> "$GITHUB_OUTPUT"
           dry=false
           if [ "$EVENT" = pull_request ] || [ "$REF_TYPE" != tag ]; then dry=true
           elif [ "$EVENT" = workflow_dispatch ] && [ "$DRY_INPUT" != false ]; then dry=true; fi
           if [ "$dry" = true ]; then publish=false; else publish=true; fi
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
-          case "$version" in *-alpha.*) gate=gate-alpha ;; *) gate=gate-release ;; esac
+          case "$version" in *-alpha.*) gate='gate-alpha' ;; *) gate='gate-release' ;; esac
           echo "gate_environment=$gate" >> "$GITHUB_OUTPUT"
           echo "::notice title=Release mode::publish=$publish (dry run: $dry), version $version, gate environment $gate"
       - name: Install
@@ -191,6 +193,17 @@ jobs:
     env:
       CATALASE_SIGNING: ${{ needs.check.outputs.publish == 'true' && vars.CATALASE_SIGNING || '' }}
     steps:
+      # Repository variables are not masked in logs the way secrets are, and this repository's logs are public.
+      - name: Mask storage identifiers in logs
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+        run: |
+          for v in "$R2_ACCOUNT_ID" "$R2_STAGING_BUCKET" "$R2_BUCKET"; do
+            if [ -n "$v" ]; then echo "::add-mask::$v"; fi
+          done
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -274,7 +287,7 @@ jobs:
           ls -l
           # A space in a file name becomes a dot on GitHub, so the feed would
           # point at a file that does not exist and every update would 404.
-          if ls | grep -q ' '; then echo "::error::A release file name contains a space."; exit 1; fi
+          if compgen -G '* *' > /dev/null; then echo "::error::A release file name contains a space."; exit 1; fi
           # The feed is named for the channel in the version (alpha.yml for
           # -alpha, latest.yml for a stable release); same rule as the app.
           CH=$(node -p "const c=require('../main/releaseChannel.js').channelOf(require('../package.json').version); c==='stable'?'latest':c")
@@ -390,6 +403,17 @@ jobs:
     timeout-minutes: 45
     environment: ${{ needs.check.outputs.publish == 'true' && 'release-build' || '' }}
     steps:
+      # Repository variables are not masked in logs the way secrets are, and this repository's logs are public.
+      - name: Mask storage identifiers in logs
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+        run: |
+          for v in "$R2_ACCOUNT_ID" "$R2_STAGING_BUCKET" "$R2_BUCKET"; do
+            if [ -n "$v" ]; then echo "::add-mask::$v"; fi
+          done
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -440,7 +464,7 @@ jobs:
         working-directory: apps/desktop/dist
         run: |
           ls -l
-          if ls | grep -q ' '; then echo "::error::A release file name contains a space."; exit 1; fi
+          if compgen -G '* *' > /dev/null; then echo "::error::A release file name contains a space."; exit 1; fi
           CH=$(node -p "const c=require('../main/releaseChannel.js').channelOf(require('../package.json').version); c==='stable'?'latest':c")
           FEED="$CH-linux.yml"
           test -f "$FEED" || { echo "::error::$FEED (the updater feed) was not produced."; exit 1; }
@@ -454,7 +478,7 @@ jobs:
           # start once passed exactly that check. Launch it and hit /health.
           chmod +x packages/ai-backend/dist-linux/ai-backend
           ./packages/ai-backend/dist-linux/ai-backend > /tmp/backend.log 2>&1 &
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if curl -sf http://127.0.0.1:7432/health > /dev/null; then
               echo "Backend started and answered /health."
               exit 0
@@ -507,6 +531,17 @@ jobs:
       # Signing only on a real release and only when asked for.
       SIGN_MAC: ${{ needs.check.outputs.publish == 'true' && vars.CATALASE_MAC_SIGNING == 'true' && 'true' || 'false' }}
     steps:
+      # Repository variables are not masked in logs the way secrets are, and this repository's logs are public.
+      - name: Mask storage identifiers in logs
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+        run: |
+          for v in "$R2_ACCOUNT_ID" "$R2_STAGING_BUCKET" "$R2_BUCKET"; do
+            if [ -n "$v" ]; then echo "::add-mask::$v"; fi
+          done
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -587,6 +622,17 @@ jobs:
     env:
       R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
     steps:
+      # Repository variables are not masked in logs the way secrets are, and this repository's logs are public.
+      - name: Mask storage identifiers in logs
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ vars.R2_STAGING_BUCKET }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+        run: |
+          for v in "$R2_ACCOUNT_ID" "$R2_STAGING_BUCKET" "$R2_BUCKET"; do
+            if [ -n "$v" ]; then echo "::add-mask::$v"; fi
+          done
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ github.sha }}
@@ -645,7 +691,7 @@ jobs:
         working-directory: artifacts
         run: |
           shopt -s nullglob
-          sha256sum *.exe *.AppImage *.deb *.rpm *.dmg > SHA256SUMS.txt
+          sha256sum -- *.exe *.AppImage *.deb *.rpm *.dmg > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

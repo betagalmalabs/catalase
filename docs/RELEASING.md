@@ -50,6 +50,7 @@ To bump: edit the three values, then tag and push:
 | Only the `gate` job holds the release-bucket token (environments `gate-alpha` and `gate-release`). It checks out only the release scripts. | Nothing it downloads runs; it is data until its digest matches. |
 | Dependencies are installed in a step of their own (`npm ci --ignore-scripts` for checks), before the step that receives signing secrets. | Install scripts never see the secrets. |
 | Pull requests and manual runs from a branch are dry runs. | Fork code never reaches a secret. |
+| Jobs that use the bucket mask the R2 account id and bucket names (`::add-mask::`) before anything else runs. | Repository variables are not masked like secrets, and this repository's Actions logs are public. |
 
 Windows signing stays inside electron-builder on purpose. Signing after the build would change the installer, and
 the update feed's `sha512` and blockmap would no longer match it.

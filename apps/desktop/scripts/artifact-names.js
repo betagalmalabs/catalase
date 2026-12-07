@@ -70,9 +70,9 @@ function checkConfig(config) {
     ['nsis', config.nsis && config.nsis.artifactName, { os: 'win', arch: 'x64', ext: 'exe' }],
     ['portable', config.portable && config.portable.artifactName, { os: 'win', arch: 'x64', ext: 'exe' }],
     ...['dmg', 'zip'].flatMap((ext) => ['arm64', 'x64'].map((arch) => [`mac ${arch}`, (config.mac && config.mac.artifactName) || config.artifactName, { os: 'mac', arch, ext }])),
-    ['AppImage', (config.appImage && config.appImage.artifactName) || config.artifactName, { os: 'linux', arch: 'x64', ext: 'AppImage' }],
-    // electron-builder expands ${arch} to amd64 (deb) and x86_64 (rpm); the convention says x64, so these two
-    // templates must not use ${arch}. Expanded here with the arch it would really substitute.
+    // electron-builder expands ${arch} to x86_64 (AppImage, rpm) and amd64 (deb); the convention says x64, so these
+    // three templates must not use ${arch}. Expanded here with the arch each would really substitute.
+    ['AppImage', (config.appImage && config.appImage.artifactName) || config.artifactName, { os: 'linux', arch: 'x86_64', ext: 'AppImage' }],
     ['deb', (config.deb && config.deb.artifactName) || config.artifactName, { os: 'linux', arch: 'amd64', ext: 'deb' }],
     ['rpm', (config.rpm && config.rpm.artifactName) || config.artifactName, { os: 'linux', arch: 'x86_64', ext: 'rpm' }],
   ];

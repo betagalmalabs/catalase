@@ -1318,6 +1318,10 @@ function findGit() {
         'Catalase-1.0.0-alpha.7-linux-x64-setup.deb', 'Catalase-1.0.0-alpha.7-mac-arm64.exe', 'Catalase-1.0.0-Alpha.7-win-x64-setup.exe', 'Catalase-1.0.0-alpha-win-x64-setup.exe',
       ]) assert.ok(names.parse(bad).error, `${bad} should be rejected`);
       assert.deepStrictEqual(names.checkConfig(require('../electron-builder.config.js')), []);
+      // electron-builder expands ${arch} to x86_64 in an AppImage: a template that relies on it must be caught.
+      const cfg = require('../electron-builder.config.js');
+      assert.match(names.checkConfig({ ...cfg, appImage: undefined }).join('\n'), /linux-x86_64\.AppImage/);
+      assert.match(names.checkConfig({ ...cfg, deb: undefined, rpm: undefined }).join('\n'), /amd64\.deb[\s\S]*x86_64\.rpm/);
     });
 
     await test('gated update URL: only the gate is accepted, and an official build needs one', async () => {
