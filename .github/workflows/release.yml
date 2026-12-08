@@ -689,8 +689,7 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.check.outputs.publish == 'true'
       && needs.windows.result == 'success' && needs.linux.result == 'success'
-      && (needs.mac.result == 'success' || needs.mac.result == 'skipped'
-      || (vars.CATALASE_MAC_REQUIRED != 'true' && needs.mac.result == 'failure'))
+      && (needs.mac.result == 'success' || needs.mac.result == 'skipped' || vars.CATALASE_MAC_REQUIRED != 'true')
       && (needs.ci.result == 'success' || needs.ci.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -773,7 +772,7 @@ jobs:
           if [ "$MAC_RESULT" = success ] && { [ $have_arm64 = false ] || [ $have_x64 = false ]; }; then
             echo "::error::Both macOS builds succeeded but a digest is missing, so nothing is published."; exit 1
           fi
-          if [ "$MAC_RESULT" = failure ]; then
+          if [ "$MAC_RESULT" != success ] && [ "$MAC_RESULT" != skipped ]; then
             [ $have_arm64 = true ] || echo "::warning title=macOS Apple silicon not published::That build failed, so this release has no mac-arm64 file. The other builds are published."
             [ $have_x64 = true ] || echo "::warning title=macOS Intel not published::That build failed, so this release has no mac-x64 file. The other builds are published."
           fi
