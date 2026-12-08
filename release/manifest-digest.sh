@@ -4,7 +4,7 @@
 #   release/manifest-digest.sh <folder> [--no-feeds]
 #
 # The build computes it over what it stages, the publish job computes it again over what it downloads, and the
-# two must match. The digest is made of "<sha256>  <name>" lines in byte order, so it depends only on the file
+# two must match. The digest is made of "<sha256>  <name>" lines (always two spaces) in byte order, so it depends only on the file
 # names and contents, never on timestamps, paths or the OS. --no-feeds leaves out *.yml (macOS stages none).
 set -euo pipefail
 DIR=""; FEEDS=1
@@ -20,6 +20,10 @@ done
 cd "$DIR"
 
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
+# Only the hash from the tool's output, never its own line format: sha256sum on Windows (Git Bash) prints
+# "<hash> *<name>" (binary mode) while Linux and macOS print "<hash>  <name>", and the digest built on one
+# runner must equal the digest the gate computes on another.
+hash_of() { sha "$1" | cut -d' ' -f1; }
 
 shopt -s nullglob nocaseglob
 pats=(*.exe *.dmg *.zip *.AppImage *.deb *.rpm *.blockmap)
@@ -30,4 +34,4 @@ for f in "${pats[@]}"; do
 done
 shopt -u nocaseglob
 [[ ${#files[@]} -gt 0 ]] || { echo "error: no release files in $DIR" >&2; exit 1; }
-printf '%s\n' "${files[@]}" | LC_ALL=C sort -u | while IFS= read -r f; do sha "$f"; done | sha | cut -d' ' -f1
+printf '%s\n' "${files[@]}" | LC_ALL=C sort -u | while IFS= read -r f; do printf '%s  %s\n' "$(hash_of "$f")" "$f"; done | sha | cut -d' ' -f1
