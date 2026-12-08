@@ -190,30 +190,6 @@ test('dragging a panel grip reorders the layout, and the order survives a restar
   }
 });
 
-/**
- * The old one-click shortcut is kept, now built on the same mechanism. It moves chat one
- * position left (or to position 2 when it is already leftmost), rather than toggling between
- * two fixed layouts.
- */
-test('the Move chat shortcut still moves the chat panel', async ({}, testInfo) => {
-  testInfo.setTimeout(240_000);
-  const { app, window } = await launchCatalase();
-  try {
-    await ready(window);
-    await clearSavedOrder(window);
-
-    const before = await visualOrder(window);
-    const chatBefore = before.indexOf('#chat-sidebar');
-
-    await window.locator('#chat-position-toggle').click();
-    await window.waitForTimeout(400);
-
-    const after = await visualOrder(window);
-    expect(after.indexOf('#chat-sidebar'), 'Move chat should move the chat panel').not.toBe(chatBefore);
-    expect(after, 'all three panels should still be present').toHaveLength(3);
-    await expect(window.locator('#chat-sidebar'), 'chat should stay visible after moving').toBeVisible();
-  } finally {
-    await clearSavedOrder(window);
-    await closeCatalaseWithin(app);
-  }
-});
+// The "Move chat" one-click button (#chat-position-toggle) was removed in 0.0.5-alpha: dragging a
+// panel grip, tested above, and the view presets cover the same moves. A test of the button
+// failed on every run with "waiting for locator('#chat-position-toggle')", so it was removed.

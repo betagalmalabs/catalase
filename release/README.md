@@ -1,88 +1,95 @@
 # Catalase — Release Folder
 
-## Current release: 1.0.0-alpha.6
+The scripts, release notes and versioning rules for building and publishing Catalase. The installers
+themselves are **not** kept in the repository: a release workflow builds them, checks them and publishes
+them through the download gate (see [How a release is made](#how-a-release-is-made)).
 
-**Released:** 2026-11-27  
-**Channel:** alpha (feed `alpha.yml`) — see `VERSIONING.md`  
-**Installer:** `Catalase-Setup-1.0.0-alpha.6.exe` (~246 MB, Windows x64)  
-**SHA-256:** `489f8916797764dce595c625edf9c9c5b5ebe5adcd60afee63924349b39d31ad`
+## Current version: 1.0.0-alpha.8
 
-A fresh copy of the Windows installer is kept in this folder alongside the checksums;
-registered users download it from the [download page](https://catalase.dev/download.html).
+**Channel:** alpha (feed `alpha.yml`), see [`VERSIONING.md`](VERSIONING.md)  
+**Notes:** [`RELEASE_NOTES_1.0.0-alpha.8.md`](RELEASE_NOTES_1.0.0-alpha.8.md)  
+**Downloads:** the [download page](https://catalase.dev/download.html) (free registration)  
+**Checksums:** `SHA256SUMS.txt` attached to the matching [GitHub release](https://github.com/betagalmalabs/catalase/releases)
+
+Headlines of 1.0.0-alpha.8:
+
+- **Claude Code (Pro/Max) no longer fails with `[UNKNOWN_ERROR]` on large output.** Catalase reads CLI output
+  lines of up to 10 MiB instead of 64 KiB, and reports anything still larger as `CLI_OUTPUT_TOO_LARGE`.
+- **One file-name rule for every platform:** `Catalase-<version>-<os>-<arch>[-setup|-portable].<ext>`. The Linux
+  AppImage no longer uses the builder's `x86_64`.
+- **A stricter release pipeline.** Builds are staged in a private bucket and reach the gate only after every
+  file matches the checksum its build recorded; third-party actions are pinned; a pull request that touches the
+  packaging files runs a full dry run. The black-box UI tests run on the built Windows installer before anything
+  is staged, and an Electron smoke test runs in CI.
+- **macOS builds (Apple silicon and Intel)** are part of the workflow, off until `CATALASE_BUILD_MAC` is
+  set to `true`.
+
+Earlier notes: [1.0.0-alpha.7](RELEASE_NOTES_1.0.0-alpha.7.md) (image attachments in every chat mode),
+[1.0.0-alpha.6](RELEASE_NOTES_1.0.0-alpha.6.md) (the full model catalog in the picker).
 
 ---
 
 ## Install
 
-1. Download `Catalase-Setup-1.0.0-alpha.6.exe` from the [download page](https://catalase.dev/download.html) (free registration)
-2. Verify the checksum against `SHA256SUMS.txt`
-3. Run the installer — it places Catalase in `%LOCALAPPDATA%\Programs\Catalase`
-4. On first launch, Ollama must be running (`ollama serve`) with at least one model pulled
+1. Download the installer for your system from the [download page](https://catalase.dev/download.html).
+2. Compare its SHA-256 with `SHA256SUMS.txt` on the matching GitHub release.
+3. Run it. Windows installs per user under `%LOCALAPPDATA%\Programs\catalase`.
+4. For local models, have Ollama running (`ollama serve`) with a model pulled, or set up llama.cpp.
 
-Verify SHA-256 (PowerShell):
+Verify SHA-256 on Windows (PowerShell), Linux and macOS:
+
 ```powershell
-(Get-FileHash "Catalase-Setup-1.0.0-alpha.6.exe" -Algorithm SHA256).Hash
+(Get-FileHash "Catalase-1.0.0-alpha.8-win-x64-setup.exe" -Algorithm SHA256).Hash
+```
+```bash
+sha256sum Catalase-1.0.0-alpha.8-linux-x64.AppImage     # macOS: shasum -a 256 <file>
 ```
 
----
-
-## What's in this release
-
-See [`RELEASE_NOTES_1.0.0-alpha.6.md`](RELEASE_NOTES_1.0.0-alpha.6.md) and
-[`FEATURE_SUMMARY_1.0.0-alpha.6.md`](FEATURE_SUMMARY_1.0.0-alpha.6.md) for the full
-detail. Headlines:
-
-**Fixed: the renderer discarded the catalog response (the last RCA layer)**
-
-`fetchModelCatalog()` returned httpRelay's raw response wrapper instead of its `.json`
-body, so the pickers read `data.models` off `{ ok, status, json }` — always undefined —
-and kept the five-entry placeholder seed **on every build**, even while the backend
-answered 200 with all 30 models. This is why the full Claude list (Sonnet 4.6, Haiku
-4.5, Opus 4.7, Sonnet/Opus/Haiku 5.x, Fable 5.x) never appeared in the picker despite
-being present in the backend, the bundled baseline and the hosted catalase.dev catalog.
-With this fix the Cloud (API Key) group shows the complete curated catalog.
-
-**Also new**
-
-- **Icon legend** in the picker: "🔒 needs an API key in Settings · ⚡ needs separate
-  credits" appears whenever such rows exist — the row icons previously had no visible
-  meaning anywhere (user-reported).
-- **Sweep hardening**: `sweep-ModelCatalog.js` T18 asserts the picker's Cloud (API Key)
-  group actually populates in the DOM — the UI-level check whose absence let the last
-  two bugs ship. T18 verified for this build: **30 rows live, seed is 5**.
-
-**Carried from alpha.5**
-
-Packaged backend serves the catalog (freeze now bundles the baseline); live
-per-provider discovery (Zhipu, Z.ai Coding Plan, Groq, xAI) with safeStorage-respecting
-key handling; hosted catalog at `catalase.dev/models/catalog.json` (24h ETag cache,
-baseline wins collisions); chat/task picker catalog recovery.
+Files per release: `win-x64-setup.exe`, `win-x64-portable.exe`, `linux-x64.AppImage`, `.deb`, `.rpm`, and,
+when the macOS build is on, `mac-arm64.dmg` and `mac-x64.dmg`.
 
 ---
 
-## Test results (this build)
+## How a release is made
 
-| Suite | Result |
+Pushing a tag such as `v1.0.0-alpha.8` runs `.github/workflows/release.yml`:
+
+1. **CI** (`ci.yml`) runs the backend lint and tests, the desktop main-process and unit tests, the version check and,
+   on Windows, the Electron smoke test. A separate check confirms the tag matches the version in `package.json`.
+2. **Build jobs** (Windows, Linux and, if enabled, macOS Apple silicon and Intel) build the installers. They hold
+   the signing keys and a staging-bucket token only. The Windows job also installs the new installer on the
+   runner and runs the UI tests against it.
+3. **Staging:** each build uploads its files to a private staging bucket with a SHA-256 digest of the file list.
+4. **Gate:** the only job that can write to the release bucket. It re-checks every file against its digest,
+   then publishes. Alpha releases publish at once; a stable release waits for a reviewer's approval.
+5. **GitHub release** is drafted with the notes and the checksums. Installers are not attached to it.
+
+A pull request, a branch push or a manual run without a tag is a **dry run**: it builds and checks, and
+publishes nothing. Do one before every tag.
+
+The checks that guard a release; a failure in the release workflow stops it before anything is staged:
+
+| Check | Where |
 |---|---|
-| Backend `pytest` | **849 passed, 0 skipped** |
-| Backend `ruff check` | **clean** (full repo) |
-| `test-main-process.js` | **88 passed** |
-| `test-prompt-detector.js` (`test:unit`) | **21 passed** |
-| `sweep-ModelCatalog.js` | **T18 PASS: 30 rows in the live picker DOM** (plus T1–T16; sweep re-run skipped its dev-mode preflight on a second invocation — first run is the recorded evidence) |
-| `check-version-sync.js` | **OK**: 1.0.0-alpha.6 |
-| `check-contrast.js` | **OK** (includes the new legend style) |
-| Post-freeze smoke | **carried over**: the frozen backend exe is byte-identical to alpha.5's smoke-tested build (no backend change in this release) |
+| Version numbers agree (`package.json`, label, tag) | `npm run check:version` in `apps/desktop`, in `ci.yml` and the release workflow |
+| Installer file names follow the rule | the release workflow, after each build and again before publishing |
+| Electron smoke test: the app starts, the window renders, the renderer is isolated | `ci.yml`, run locally with `npm run test:smoke` in `apps/desktop` |
+| UI tests (Playwright) on the installed Windows app | the Windows build job, from [`e2e/`](e2e) with `npm run test:ci` |
+| No personal paths or other private data in the repository | `pii-gate.yml` on every pull request and push to `main` (`scripts/pii-gate`) |
+
+Setup, secrets, dry runs, signing and the macOS runners are in [`docs/RELEASING.md`](../docs/RELEASING.md).
 
 ---
 
 ## Known limitations
 
-- Windows installer released; Linux buildable in Docker (see `CONTRIBUTING.md`)
+- Windows and Linux installers are released; macOS builds are new and only appear on releases that switched
+  the macOS build on
+- Installers are not code-signed: Windows SmartScreen and macOS Gatekeeper warn on first launch (macOS: right-click the
+  app and choose *Open*). macOS builds do not update themselves yet
 - Local models need Ollama or llama.cpp installed and running
-- Anthropic/OpenAI/Google model lists come from the curated catalog (remotely
-  updateable via catalase.dev); live per-provider discovery currently covers Zhipu,
-  Z.ai Coding Plan, Groq and xAI
-- Unsigned installer — Windows SmartScreen will warn on first run; click "More info → Run anyway"
+- Anthropic, OpenAI and Google model lists come from the curated catalog (updatable remotely via catalase.dev);
+  live per-provider discovery covers Zhipu, Z.ai Coding Plan, Groq and xAI
 
 ---
 
@@ -90,18 +97,19 @@ baseline wins collisions); chat/task picker catalog recovery.
 
 | File | Description |
 |---|---|
-| `Catalase-Setup-1.0.0-alpha.6.exe` (+ `.blockmap`) | Current Windows installer and updater delta map |
-| `SHA256SUMS.txt` | SHA-256 checksums, full history |
-| `alpha.yml` | Electron auto-updater feed for the alpha channel |
+| `RELEASE_NOTES_<version>.md` | The notes for each release |
 | `VERSIONING.md` | Version scheme and release-channel rules |
-| `RELEASE_NOTES_1.0.0-alpha.6.md`, `FEATURE_SUMMARY_1.0.0-alpha.6.md` | This release's notes |
-| `desktop-windows.ps1` | Build the Windows installer; output lands in `release\out\windows` (`-OutDir` to change) |
-| `desktop-portable.ps1` | Build the Windows portable app |
+| `alpha.yml`, `SHA256SUMS.txt` | Update feed and checksums from earlier releases, kept for history |
+| `desktop-windows.ps1`, `desktop-portable.ps1` | Build the Windows installer and the portable app (output in `release\out\windows`) |
 | `backend-windows.ps1`, `backend-portable.ps1` | Freeze the AI backend on Windows |
 | `desktop-linux.sh`, `backend-linux.sh` | Linux AppImage, `.deb` and `.rpm`, and the Linux backend freeze |
-| `desktop-mac.sh`, `backend-mac.sh` | macOS build scripts (macOS builds are not released yet) |
+| `desktop-mac.sh`, `backend-mac.sh`, `build-release-mac.sh` | macOS build scripts; `build-release-mac.sh --arch arm64\|x64\|both` builds and checks the installers |
+| `mac-runner-setup.sh` | Check a Mac, or install it as a self-hosted GitHub runner, for the macOS builds |
+| `mac-keychain.sh` | Import the Apple signing certificate into a temporary keychain on a CI Mac |
+| `stage.sh`, `manifest-digest.sh`, `publish-r2.sh` | Upload a build to the staging bucket, compute its digest, and publish it from the gate |
+| `render-cask.sh` | Render the Homebrew cask for the macOS installers |
 | `make-checksums.ps1`, `make-checksums.sh` | Write `SHA256SUMS.txt` for a folder of installers |
-| `archive/` | Installers, notes and guides from every superseded release |
+| `e2e/` | The Playwright UI test suite and the install and uninstall scripts it uses |
 
 ---
 
@@ -117,18 +125,14 @@ From the repo root:
 .\release\desktop-portable.ps1
 ```
 
+```bash
+# macOS, on a Mac of the same CPU as the installer you want (arm64 or x64)
+bash release/build-release-mac.sh --arch arm64
+```
+
 Or straight from `apps/desktop`: `npm run dist:win`.
 
-Prerequisites: Python 3.12, Node.js 24.x.  
-See `docs/RELEASING.md` for signing, CI workflow, the hosted model catalog runbook, the
-mandatory post-freeze smoke step, and Linux/macOS builds.
-
----
-
-## Checksums
-
-See `SHA256SUMS.txt` for the full history. Current release line:
-
-```
-489f8916797764dce595c625edf9c9c5b5ebe5adcd60afee63924349b39d31ad *Catalase-Setup-1.0.0-alpha.6.exe
-```
+Prerequisites: Python 3.12, Node.js 24.x. The frozen AI backend cannot be cross-compiled, so each installer
+is built on its own platform and CPU.  
+See [`docs/RELEASING.md`](../docs/RELEASING.md) for signing, the CI workflow, the hosted model catalog runbook,
+the mandatory post-freeze smoke step, and Linux and macOS builds.

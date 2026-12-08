@@ -13,8 +13,10 @@ import { SettingsPanel } from '../page-objects/SettingsPanel';
  *
  * The implementation wraps each `.settings-header` and the siblings that follow it into a
  * `.settings-section` + `.settings-section-content` pair, toggles `content.hidden`, mirrors
- * the state onto `aria-expanded`, and persists the set of COLLAPSED section LABELS (the
- * header's `<span>` text) as a JSON array in localStorage `catalase.settingsCollapsed.v1`.
+ * the state onto `aria-expanded`, and persists the set of OPEN section LABELS (the
+ * header's `<span>` text) as a JSON array in localStorage `catalase.settingsExpanded.v2`
+ * (it stored the collapsed ones under `.v1` before 1.0.0-alpha.1, so a section added later
+ * now starts closed; only "Stay updated" and "About" start open).
  *
  * One detail the guide does not mention, and which this spec pins deliberately:
  *
@@ -31,7 +33,7 @@ import { SettingsPanel } from '../page-objects/SettingsPanel';
  * collapsed state. Noted, not asserted: it is a design consequence, not a malfunction.
  */
 
-const STORAGE_KEY = 'catalase.settingsCollapsed.v1';
+const STORAGE_KEY = 'catalase.settingsExpanded.v2';
 
 test.describe('collapsible Settings sections (0.0.1-alpha)', () => {
   /**
@@ -105,7 +107,10 @@ test.describe('collapsible Settings sections (0.0.1-alpha)', () => {
 
       const stored = await first.window.evaluate((k) => localStorage.getItem(k), STORAGE_KEY);
       testInfo.annotations.push({ type: 'stored', description: String(stored) });
-      expect(JSON.parse(stored ?? '[]'), 'the collapsed label should be persisted').toContain(targetLabel);
+      // The stored set is the sections that are OPEN, so the one just closed must be absent
+      // from a set that exists (null would mean nothing was persisted at all).
+      expect(stored, 'the open/closed state should be persisted').not.toBeNull();
+      expect(JSON.parse(stored ?? '[]'), 'the collapsed section should no longer be in the open set').not.toContain(targetLabel);
     } finally {
       // Deliberately NOT cleared here: the relaunch below asserts the collapsed set
       // survived a restart, which is the whole point of this test. It is cleared in the

@@ -147,9 +147,10 @@ test('every toolbar button stays inside the window at narrow widths', async ({},
 
 /**
  * 1.0.2 made chat the primary panel. The user-visible contract: chat is the widest of the
- * three columns by default, and "Move chat" repositions it without shrinking it.
+ * three columns by default. (The "Move chat" button this test once also clicked was removed in
+ * 0.0.5-alpha; moving panels by dragging is covered in panel-reorder.spec.ts.)
  */
-test('chat is the dominant panel, and Move chat repositions it', async ({}, testInfo) => {
+test('chat is the dominant panel by default', async ({}, testInfo) => {
   testInfo.setTimeout(300_000);
 
   // Clear any saved panel sizes first, in a throwaway launch, and remember them so the
@@ -213,19 +214,8 @@ test('chat is the dominant panel, and Move chat repositions it', async ({}, test
         'localStorage catalase.panelOrder and preferences ui.panelOrder) before the widths'
     ).toBeGreaterThan(files);
     expect(chat, 'chat should be the large panel, not a 320px strip').toBeGreaterThan(500);
-
-    const before = await window.locator('#chat-sidebar').boundingBox();
-    await window.locator('#chat-position-toggle').click();
-    await window.waitForTimeout(400);
-    const after = await window.locator('#chat-sidebar').boundingBox();
-
-    expect(after, 'chat should still be visible after moving it').not.toBeNull();
-    expect(after!.x, 'Move chat should change where chat sits').not.toBe(before!.x);
-    expect(after!.width, 'moving chat should not shrink it back to a strip').toBeGreaterThan(500);
   } finally {
-    // Put the tester's own layout back -- both stores, including the panel order this
-    // test's Move chat changed. restoreLayoutState clears before writing, so the order this
-    // test created does not survive alongside the restored one.
+    // Put the tester's own layout back -- both stores. restoreLayoutState clears before writing.
     await restoreLayoutState(window, savedLayout).catch(() => {
       /* window may already be closing */
     });

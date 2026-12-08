@@ -217,7 +217,11 @@ test('an .html file opens in the Browser tab rather than the code editor', async
     // a plain `toContain` on a phrase with spaces in it fails against text that is visibly
     // identical. Normalised here rather than matched on a single word, because a single word
     // would also match the rendered PAGE and so would not distinguish source from render.
-    await window.locator('#view-html-source-btn').click();
+    // The "Local models" banner is fixed over the top of the window and, on a machine with no
+    // Ollama (every CI runner), can appear late and sit on this button. Dismiss it, and click
+    // through the DOM so a banner that comes back for another state cannot swallow the click.
+    await new OnboardingModal(window).dismissIfPresent();
+    await window.locator('#view-html-source-btn').dispatchEvent('click');
     await expect
       .poll(
         async () =>

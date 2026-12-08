@@ -54,11 +54,13 @@ Download the official installers from the <a href="https://catalase.dev/download
 |---|---|
 | Windows (installer) | `Catalase-<version>-win-x64-setup.exe` |
 | Windows (portable, no install) | `Catalase-<version>-win-x64-portable.exe` |
+| macOS, Apple silicon (M1 and later) | `Catalase-<version>-mac-arm64.dmg` |
+| macOS, Intel | `Catalase-<version>-mac-x64.dmg` |
 | Linux (portable, updates itself) | `Catalase-<version>-linux-x64.AppImage` |
 | Linux (Debian/Ubuntu) | `Catalase-<version>-linux-x64.deb` |
 | Linux (Fedora/RHEL/openSUSE) | `Catalase-<version>-linux-x64.rpm` |
 
-There is no macOS download yet. A macOS build script exists and has been run on Apple Silicon (arm64) by the maintainer, but macOS builds are not released or signed; to use Catalase on a Mac today, [build from source](#build-from-source).
+**macOS is new and early.** The release workflow builds a `.dmg` for Apple silicon and one for Intel, each on a matching Mac, and publishes them with the other installers when the macOS build is switched on for a release. If the download page does not list a Mac file for the release you want, [build from source](#build-from-source). The Mac builds are not code-signed or notarized yet, so macOS Gatekeeper blocks the first launch: right-click the app and choose *Open*, or use *Open Anyway* in System Settings > Privacy & Security. They do not update themselves yet; install a newer `.dmg` over the old one.
 
 **The "unknown publisher" warning is expected.** Catalase is not code-signed. On Windows, SmartScreen shows a warning: choose *More info*, then *Run anyway*. On Linux you may see an unverified-source warning. Download only from the [download page](https://catalase.dev/download.html) and compare the file's SHA-256 with the `SHA256SUMS.txt` attached to the matching GitHub release (releases carry the release notes and checksums only; the installers are not attached). If that trade-off does not suit your environment, build from source.
 
@@ -104,7 +106,7 @@ Full steps, including updates, are in [docs/INSTALLING.md](docs/INSTALLING.md).
 
 | Resource | Minimum (CPU-only, 1.5B local model) | Recommended (7B local or cloud-heavy) |
 |---|---|---|
-| OS | Windows 10/11 (x64), Ubuntu 22.04+ / Debian 12+ / Fedora 38+, macOS 13+ (build from source) | same |
+| OS | Windows 10/11 (x64), Ubuntu 22.04+ / Debian 12+ / Fedora 38+, macOS 13+ (Apple silicon or Intel) | same |
 | CPU | 4 physical cores, AVX2 | 8+ physical cores |
 | RAM | **8 GB** free (installs + runs `qwen2.5-coder:1.5b`) | **16 GB+** free for 7B–8B models; 32 GB for 13B+ |
 | Disk | **4 GB** for the app + **1–20 GB** per local model | SSD, 50 GB free |
@@ -593,8 +595,8 @@ Catalase is alpha software. The most important gaps are below; the full list, wi
 
 | Limit | Why / status |
 |---|---|
-| No macOS download | Released installers are Windows and Linux (AppImage, .deb, .rpm) only. A macOS build script exists and has been run on an Apple Silicon Mac, but macOS builds are not released or signed; build from source. |
-| Unsigned installer | Alpha builds are not code-signed, so SmartScreen warns on first run. Verify the SHA-256 first. |
+| macOS builds are new | Apple silicon and Intel `.dmg` files are built by the release workflow, not code-signed or notarized, and do not update themselves. They are not on every release; build from source if one is missing. |
+| Unsigned installer | Alpha builds are not code-signed, so SmartScreen (Windows) and Gatekeeper (macOS) warn on first run. Verify the SHA-256 first. |
 | `.deb` and `.rpm` cannot self-update | The Windows installer and AppImage can. Reinstall a newer package, or use the AppImage. |
 | Python-only code intelligence, no debugger | Diagnostics and go-to-definition use pyright. Other languages get highlighting and AI suggestions only. |
 | Git is push-only | No pull, fetch, merge, stash or conflict UI. |
@@ -635,6 +637,8 @@ On Windows, keep the repository on a path with no spaces. [CONTRIBUTING.md](CONT
 - [ROADMAP.md](ROADMAP.md): what has shipped, what is being built, and what comes next.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to build, test and contribute.
+- [docs/RELEASING.md](docs/RELEASING.md): how a release is built, tested, gated and published, including the macOS builds and the Playwright end-to-end suite in [`release/e2e`](release/e2e).
+- [release/](release): the release scripts, per-version release notes and the versioning rules.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [TRADEMARKS.md](TRADEMARKS.md).
 
