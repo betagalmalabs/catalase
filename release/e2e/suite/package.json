@@ -1,0 +1,19 @@
+{
+  "name": "catalase-e2e",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Black-box test automation for the Catalase desktop app",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:ui": "playwright test --ui",
+    "test:live-ai": "playwright test --grep @live-ai",
+    "test:known-bugs": "playwright test --grep @known-bug --pass-with-no-tests",
+    "test:ci": "playwright test --grep-invert \"@live-ai|@known-bug\"",
+    "test:no-live-ai": "playwright test --grep-invert @live-ai",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.48.0"
+  }
+}

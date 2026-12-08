@@ -59,6 +59,8 @@ async function launchApp({ workspaceRoot } = {}) {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
   const args = [`--user-data-dir=${userDataDir}`, MAIN];
+  // A Linux CI runner's chrome-sandbox helper is not setuid, so Electron aborts without this.
+  if (process.platform === 'linux' && process.env.CI) args.unshift('--no-sandbox');
   if (workspaceRoot) args.push(workspaceRoot);
   return electron.launch({ executablePath: require('electron'), args, cwd: APP_DIR, env });
 }

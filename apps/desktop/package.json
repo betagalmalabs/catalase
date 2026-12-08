@@ -17,7 +17,7 @@
     "dev:electron": "node scripts/run-electron-script.js main/main.js",
     "dev": "npm run build:renderer && npm run dev:electron",
     "build:renderer": "vite build",
-    "test:smoke": "node scripts/run-electron-script.js scripts/smoke-test.js",
+    "test:smoke": "node scripts/smoke-test.js",
     "test:playwright": "node scripts/playwright-smoke.js",
     "test:unit": "node scripts/test-prompt-detector.js",
     "test:main": "node scripts/test-main-process.js",

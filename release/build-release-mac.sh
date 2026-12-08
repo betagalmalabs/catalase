@@ -20,9 +20,11 @@
 # cross-compiled, and an arm64 backend does not run on an Intel Mac (or the reverse). The app itself is
 # built once per arch, each with its own backend, so you get two separate installers, not one universal one.
 #
-# Intel build on Apple silicon: install Rosetta (softwareupdate --install-rosetta --agree-to-license), then an
-# Intel Homebrew in /usr/local (run the Homebrew installer under: arch -x86_64 /bin/bash)
-# and an Intel Python (arch -x86_64 /usr/local/bin/brew install python@3.12). The script finds it there.
+# Intel build on Apple silicon (not recommended; a native Intel Mac or GitHub's Intel runner is more reliable):
+# install Rosetta (softwareupdate --install-rosetta --agree-to-license) and a Python 3.11+ that carries an x86_64
+# slice. The python.org "macOS 64-bit universal2 installer" does, needs no Homebrew, and is found at
+# /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 (and linked into /usr/local/bin). Homebrew's
+# Intel prefix on Apple silicon is unsupported by Homebrew. Some wheels (cryptography) may then compile from source.
 #
 # CI: .github/workflows/release.yml runs this once per CPU on a native runner (--backend-only first, then the full
 # build with CATALASE_SKIP_NPM_CI=1), with the certificate imported by release/mac-keychain.sh.
@@ -80,7 +82,9 @@ as_arch() { local a="$1"; shift; if [[ "$a" == x64 && "$HOST_ARCH" == arm64 ]]; 
 find_python() {  # $1 = arch; prints a Python 3.11+ whose CPU matches
   local a="$1" want c p
   [[ "$a" == arm64 ]] && want=arm64 || want=x86_64
-  for c in /usr/local/bin/python3.12 /usr/local/bin/python3.11 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11 python3.12 python3.11 python3; do
+  for c in /usr/local/bin/python3.12 /usr/local/bin/python3.11 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11 \
+           /Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 /Library/Frameworks/Python.framework/Versions/3.11/bin/python3.11 \
+           python3.12 python3.11 python3; do
     p="$(command -v "$c" 2>/dev/null || true)"; [[ -n "$p" ]] || continue
     [[ "$(as_arch "$a" "$p" -c 'import platform,sys; print(platform.machine() if sys.version_info >= (3,11) else "old")' 2>/dev/null || true)" == "$want" ]] && { echo "$p"; return 0; }
   done
@@ -95,7 +99,7 @@ build_backend() {  # $1 = arch
   if [[ "$a" == x64 && "$HOST_ARCH" == arm64 ]]; then
     /usr/bin/pgrep -q oahd || die "Rosetta is not installed: softwareupdate --install-rosetta --agree-to-license"
   fi
-  py="$(find_python "$a")" || die "no Python 3.11+ for $a found. $([[ "$a" == x64 ]] && echo 'Install an Intel Homebrew Python (see the header of this script).' || echo 'brew install python@3.12')"
+  py="$(find_python "$a")" || die "no Python 3.11+ for $a found. $([[ "$a" == x64 ]] && echo 'Install the python.org universal2 Python (see the header of this script).' || echo 'brew install python@3.12')"
   echo "Using $py ($(as_arch "$a" "$py" --version))"
   if [[ $DRY -eq 1 ]]; then echo "+ venv .venv-$a, pip install, build_ai_backend.py, copy to $dest, probe /health"; return; fi
   cd "$BACKEND"

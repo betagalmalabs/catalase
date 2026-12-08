@@ -49,6 +49,9 @@ name: Release
 #   Variables: CATALASE_GATE_URL, CATALASE_SIGNING (azure|cert, Windows,
 #              optional), CATALASE_BUILD_MAC (true to build macOS),
 #              CATALASE_MAC_SIGNING (true to sign and notarize macOS),
+#              CATALASE_MAC_RUNNER_ARM64 / CATALASE_MAC_RUNNER_X64 (label of your
+#              own Mac, to build that macOS installer there instead of on
+#              GitHub's runner; CATALASE_MAC_RUNNER sets both),
 #              CATALASE_HOMEBREW_TAP (owner/homebrew-name, optional),
 #              CATALASE_E2E_REPO, CATALASE_E2E_REQUIRED (optional).
 #   Repository secrets: R2_ACCOUNT_ID, R2_BUCKET (release), R2_STAGING_BUCKET.
@@ -205,6 +208,24 @@ jobs:
           for v in "$R2_ACCOUNT_ID" "$R2_STAGING_BUCKET" "$R2_BUCKET"; do
             if [ -n "$v" ]; then echo "::add-mask::$v"; fi
           done
+      # Fail in seconds, not after a 20-minute build, when a secret this job stages with is missing. Prints names only.
+      - name: Staging credentials are set
+        if: needs.check.outputs.publish == 'true'
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
+          R2_STAGING_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
+          R2_STAGING_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
+        run: |
+          missing=""
+          for v in R2_ACCOUNT_ID R2_STAGING_BUCKET R2_STAGING_ACCESS_KEY_ID R2_STAGING_SECRET_ACCESS_KEY; do
+            if [ -z "${!v}" ]; then missing="$missing $v"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error title=Release secrets missing::Not set:$missing. Add them as secrets of the release-build environment (Settings > Environments > release-build). R2_ACCOUNT_ID and R2_STAGING_BUCKET may also be repository secrets. Steps: docs/RELEASING.md, One-time setup."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -307,7 +328,9 @@ jobs:
       # here stops the job before anything is staged to the bucket. Needs the secret
       # E2E_REPO_TOKEN (a token that can read the test repo); the repo defaults to
       # betagalmalabs-cyber/catalase-test and can be changed with the variable CATALASE_E2E_REPO.
-      # Without the token the step says so loudly and the release carries on UNTESTED --
+      # The suite committed at release/e2e/ (project in release/e2e/suite, install scripts in
+      # release/e2e/scripts) is used in preference to the separate repo, and then needs no token.
+      # Without either the step says so loudly and the release carries on UNTESTED --
       # set the variable CATALASE_E2E_REQUIRED to "true" to make that an error instead.
       # A pull request's dry run skips it (about an hour, and it needs the token).
       - name: E2E configured?
@@ -318,17 +341,19 @@ jobs:
           TOKEN: ${{ secrets.E2E_REPO_TOKEN }}
           REQUIRED: ${{ vars.CATALASE_E2E_REQUIRED }}
         run: |
-          if [ -n "$TOKEN" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
+          if [ -f release/e2e/suite/package.json ] && [ -f release/e2e/suite/package-lock.json ] && [ -f release/e2e/scripts/Install-Catalase.ps1 ]; then
+            { echo "run=true"; echo "dir=release/e2e"; echo "suite=release/e2e/suite"; } >> "$GITHUB_OUTPUT"
+          elif [ -n "$TOKEN" ]; then
+            { echo "run=true"; echo "dir=e2e"; echo "suite=e2e/build"; } >> "$GITHUB_OUTPUT"
           elif [ "$REQUIRED" = "true" ]; then
-            echo "::error::E2E_REPO_TOKEN is not set and CATALASE_E2E_REQUIRED is true, so this release cannot be tested."; exit 1
+            echo "::error::The E2E suite is not in release/e2e, E2E_REPO_TOKEN is not set, and CATALASE_E2E_REQUIRED is true, so this release cannot be tested."; exit 1
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "::warning title=E2E NOT run::Set the secret E2E_REPO_TOKEN so the Playwright suite tests this installer before it is staged. This release is untested at the UI level."
+            echo "::warning title=E2E NOT run::Commit the suite to release/e2e (suite/ and scripts/), or set the secret E2E_REPO_TOKEN, so the Playwright suite tests this installer before it is staged. This release is untested at the UI level."
           fi
 
       - name: Check out the E2E suite
-        if: steps.e2e.outputs.run == 'true'
+        if: steps.e2e.outputs.dir == 'e2e'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ vars.CATALASE_E2E_REPO || 'betagalmalabs-cyber/catalase-test' }}
@@ -339,23 +364,25 @@ jobs:
       - name: Install the built installer
         if: steps.e2e.outputs.run == 'true'
         shell: pwsh
+        env:
+          E2E_DIR: ${{ steps.e2e.outputs.dir }}
         run: |
           $version = (Get-Content apps/desktop/package.json -Raw | ConvertFrom-Json).version
           $setup = Get-ChildItem apps/desktop/dist -Filter "Catalase-$version-win-x64-setup.exe" | Select-Object -First 1
           if (-not $setup) { throw "Catalase-$version-win-x64-setup.exe not found in apps/desktop/dist" }
           "CATALASE_EXPECTED_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          .\e2e\scripts\Install-Catalase.ps1 -InstallerPath $setup.FullName -ExpectedVersion $version
+          & (Join-Path $env:E2E_DIR 'scripts/Install-Catalase.ps1') -InstallerPath $setup.FullName -ExpectedVersion $version
 
       - name: Install E2E dependencies
         if: steps.e2e.outputs.run == 'true'
-        working-directory: e2e/build
+        working-directory: ${{ steps.e2e.outputs.suite }}
         run: npm ci
 
       # test:ci = everything except @live-ai (needs Ollama and a model) and @known-bug (guards
       # that are red on purpose). ~45 min on a developer machine; workers are pinned to 1.
       - name: Run the E2E suite
         if: steps.e2e.outputs.run == 'true'
-        working-directory: e2e/build
+        working-directory: ${{ steps.e2e.outputs.suite }}
         timeout-minutes: 90
         run: npm run test:ci
 
@@ -364,13 +391,15 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report-${{ github.run_id }}
-          path: e2e/build/playwright-report/
+          path: ${{ steps.e2e.outputs.suite }}/playwright-report/
           retention-days: 14
 
       - name: Uninstall Catalase
         if: always() && steps.e2e.outputs.run == 'true'
         shell: pwsh
-        run: .\e2e\scripts\Uninstall-Catalase.ps1
+        env:
+          E2E_DIR: ${{ steps.e2e.outputs.dir }}
+        run: '& (Join-Path $env:E2E_DIR "scripts/Uninstall-Catalase.ps1")'
 
       # Installers never become Actions artifacts: on a public repo any signed-in
       # GitHub user can download those. They go to a private STAGING bucket (a token
@@ -415,6 +444,24 @@ jobs:
           for v in "$R2_ACCOUNT_ID" "$R2_STAGING_BUCKET" "$R2_BUCKET"; do
             if [ -n "$v" ]; then echo "::add-mask::$v"; fi
           done
+      # Fail in seconds, not after a 20-minute build, when a secret this job stages with is missing. Prints names only.
+      - name: Staging credentials are set
+        if: needs.check.outputs.publish == 'true'
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
+          R2_STAGING_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
+          R2_STAGING_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
+        run: |
+          missing=""
+          for v in R2_ACCOUNT_ID R2_STAGING_BUCKET R2_STAGING_ACCESS_KEY_ID R2_STAGING_SECRET_ACCESS_KEY; do
+            if [ -z "${!v}" ]; then missing="$missing $v"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error title=Release secrets missing::Not set:$missing. Add them as secrets of the release-build environment (Settings > Environments > release-build). R2_ACCOUNT_ID and R2_STAGING_BUCKET may also be repository secrets. Steps: docs/RELEASING.md, One-time setup."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -510,7 +557,7 @@ jobs:
 
   # macOS, one native runner per CPU: the frozen backend cannot be cross-compiled
   # (release/build-release-mac.sh), so Apple silicon builds on arm64 and Intel on
-  # an Intel runner. macos-26-intel is GitHub's x64 image; Apple is retiring Intel,
+  # an Intel runner. macos-15-intel is GitHub's last x64 image; Apple is retiring Intel,
   # so expect to drop the x64 row some day. Off until CATALASE_BUILD_MAC is "true":
   # turn it on after a pull request's dry run has passed on both runners.
   # Mac updates are not enabled in the app yet, so no feed is staged: only the
@@ -518,13 +565,15 @@ jobs:
   mac:
     name: macOS ${{ matrix.arch }}
     needs: [check, ci]
-    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.ci.result == 'success' || needs.ci.result == 'skipped') && vars.CATALASE_BUILD_MAC == 'true' }}
+    # With CATALASE_MAC_RUNNER_ARM64 / _X64 (or CATALASE_MAC_RUNNER for both) set, that build runs on your own Mac (docs/RELEASING.md, "macOS on your own Mac"), so a
+    # pull request must never reach it: a self-hosted runner runs whatever code the job checks out.
+    if: ${{ !cancelled() && needs.check.result == 'success' && (needs.ci.result == 'success' || needs.ci.result == 'skipped') && vars.CATALASE_BUILD_MAC == 'true' && (github.event_name != 'pull_request' || (vars.CATALASE_MAC_RUNNER == '' && vars.CATALASE_MAC_RUNNER_ARM64 == '' && vars.CATALASE_MAC_RUNNER_X64 == '')) }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { arch: arm64, runner: macos-26 }
-          - { arch: x64, runner: macos-26-intel }
+          - { arch: arm64, runner: "${{ vars.CATALASE_MAC_RUNNER_ARM64 || vars.CATALASE_MAC_RUNNER || 'macos-15' }}" }
+          - { arch: x64, runner: "${{ vars.CATALASE_MAC_RUNNER_X64 || vars.CATALASE_MAC_RUNNER || 'macos-15-intel' }}" }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     environment: ${{ needs.check.outputs.publish == 'true' && 'release-build' || '' }}
@@ -543,9 +592,31 @@ jobs:
           for v in "$R2_ACCOUNT_ID" "$R2_STAGING_BUCKET" "$R2_BUCKET"; do
             if [ -n "$v" ]; then echo "::add-mask::$v"; fi
           done
+      # Fail in seconds, not after a 20-minute build, when a secret this job stages with is missing. Prints names only.
+      - name: Staging credentials are set
+        if: needs.check.outputs.publish == 'true'
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
+          R2_STAGING_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
+          R2_STAGING_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
+        run: |
+          missing=""
+          for v in R2_ACCOUNT_ID R2_STAGING_BUCKET R2_STAGING_ACCESS_KEY_ID R2_STAGING_SECRET_ACCESS_KEY; do
+            if [ -z "${!v}" ]; then missing="$missing $v"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error title=Release secrets missing::Not set:$missing. Add them as secrets of the release-build environment (Settings > Environments > release-build). R2_ACCOUNT_ID and R2_STAGING_BUCKET may also be repository secrets. Steps: docs/RELEASING.md, One-time setup."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Fails in seconds with the fix, instead of after ten minutes of building.
+      - name: This Mac has what the build needs
+        if: runner.environment == 'self-hosted'
+        run: bash release/mac-runner-setup.sh check --arch ${{ matrix.arch }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.18.0"
@@ -634,6 +705,25 @@ jobs:
           for v in "$R2_ACCOUNT_ID" "$R2_STAGING_BUCKET" "$R2_BUCKET"; do
             if [ -n "$v" ]; then echo "::add-mask::$v"; fi
           done
+      - name: Gate credentials are set
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_STAGING_BUCKET: ${{ secrets.R2_STAGING_BUCKET }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_STAGING_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
+          R2_STAGING_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          missing=""
+          for v in R2_ACCOUNT_ID R2_STAGING_BUCKET R2_BUCKET R2_STAGING_ACCESS_KEY_ID R2_STAGING_SECRET_ACCESS_KEY R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY; do
+            if [ -z "${!v}" ]; then missing="$missing $v"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error title=Gate secrets missing::Not set:$missing. Add them as secrets of the ${{ needs.check.outputs.gate_environment }} environment (Settings > Environments). R2_ACCOUNT_ID, R2_BUCKET and R2_STAGING_BUCKET may also be repository secrets. Steps: docs/RELEASING.md, One-time setup."
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}

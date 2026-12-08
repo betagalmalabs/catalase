@@ -65,6 +65,7 @@ Create these in the repository settings. Move the signing secrets out of the rep
 | Variables | `CATALASE_GATE_URL` | The gate origin. |
 | Repository **secrets** | `R2_ACCOUNT_ID`, `R2_BUCKET` (release bucket), `R2_STAGING_BUCKET` (a second, private bucket for builds on their way to the gate) | Secrets, not variables: Actions masks a secret everywhere in the log, but prints a variable as plain text in the header of the very step that tries to mask it. |
 | Variables | `CATALASE_BUILD_MAC` | `true` to build macOS (see below). Unset: no macOS build. |
+| Variables | `CATALASE_MAC_RUNNER_ARM64`, `CATALASE_MAC_RUNNER_X64` (or `CATALASE_MAC_RUNNER` for both) | Label of your own Mac, to build that installer there instead of on GitHub's runner (see "macOS on your own Mac"). Unset: GitHub's. |
 | Variables | `CATALASE_MAC_SIGNING` | `true` once the macOS secrets below exist. |
 | Variables | `CATALASE_HOMEBREW_TAP` | `owner/homebrew-name` of your tap (optional). |
 | Variables | `CATALASE_SIGNING`, `CATALASE_AZURE_*`, `CATALASE_PUBLISHER_NAME`, `CATALASE_E2E_*` | As before. |
@@ -73,11 +74,53 @@ Create these in the repository settings. Move the signing secrets out of the rep
 | Environment `release-build` | `MAC_CERT_P12`, `MAC_CERT_PASSWORD`, `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` | macOS signing and notarization (optional). |
 | Environments `gate-alpha` (no reviewers), `gate-release` (reviewers) | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | The release-bucket token, plus the staging pair so the job can read and clean up. |
 | Environment `homebrew-tap` | `HOMEBREW_TAP_DEPLOY_KEY` | A deploy key with write access to the tap repository only (optional). |
-| Repository secret | `E2E_REPO_TOKEN` | Read access to the test repo. |
+| Repository secret | `E2E_REPO_TOKEN` | Read access to the test repo. Not needed once the suite is committed at `release/e2e/`. |
 
 Give the staging bucket a lifecycle rule that deletes objects after 7 days. The `gate` job removes its own run's
 files, but a failed run leaves them behind. Builds used to be staged under `staging/<run>/` in the release bucket;
 that prefix is no longer written, and the release-bucket token no longer needs to reach it.
+
+
+### Storage secrets, step by step
+
+A tag build that stops at **Stage to the private staging bucket** with `AWS_ACCESS_KEY_ID is not set` (or, with the
+early check, `Release secrets missing: ...`) means a secret below does not exist where the job can read it. Names are
+case-sensitive and must match exactly.
+
+**A. Cloudflare (once)**
+1. Cloudflare dashboard > R2 Object Storage. Copy your **Account ID** (on the R2 overview page).
+2. Create two buckets, both private: the **staging** bucket (for example `catalase-staging`) and the **release** bucket
+   (for example `catalase-releases`). Turn off public access on both.
+3. Staging bucket > Settings > Object lifecycle rules > add a rule that deletes objects after 7 days.
+4. R2 overview > **Manage API tokens** (Account details) > **Create API token**:
+   - Token 1, name `catalase-staging-ci`: permission **Object Read & Write**, scoped to the **staging bucket only**.
+   - Token 2, name `catalase-release-gate`: permission **Object Read & Write**, scoped to the **release bucket only**.
+   Each token shows an **Access Key ID** and a **Secret Access Key**. The secret is shown once: copy both now.
+   (Use the S3 credentials pair. The long "Token value" is not what the workflow needs.)
+
+**B. GitHub environments (once)**: repository > Settings > Environments > New environment, and create `release-build`,
+`gate-alpha` (no required reviewers) and `gate-release` (add yourself as a required reviewer).
+
+**C. GitHub secrets**: Settings > Secrets and variables > Actions.
+
+| Secret | Value | Where to add it |
+| --- | --- | --- |
+| `R2_ACCOUNT_ID` | the Account ID | Repository secret |
+| `R2_STAGING_BUCKET` | the staging bucket name | Repository secret |
+| `R2_BUCKET` | the release bucket name | Repository secret |
+| `R2_STAGING_ACCESS_KEY_ID` | Token 1 Access Key ID | Environment `release-build`, and again in `gate-alpha` and `gate-release` |
+| `R2_STAGING_SECRET_ACCESS_KEY` | Token 1 Secret Access Key | Environment `release-build`, `gate-alpha` and `gate-release` |
+| `R2_ACCESS_KEY_ID` | Token 2 Access Key ID | Environments `gate-alpha` and `gate-release` only |
+| `R2_SECRET_ACCESS_KEY` | Token 2 Secret Access Key | Environments `gate-alpha` and `gate-release` only |
+
+An environment secret is visible only to jobs that use that environment, which is the point: build jobs never see the
+release-bucket token. Also add the Windows signing secrets to `release-build` if you sign (`AZURE_*` or `WIN_CSC_*`).
+The build and gate jobs check these names first and list any that are missing, without printing values.
+
+**D. Run it again.** Secrets are read when a job starts, so after adding them open the failed run (Actions > Release >
+the run) and click **Re-run failed jobs**. If you changed the code since the tag was pushed, move the tag to the new
+commit instead (only safe while nothing has been published):
+`git tag -d vX; git push origin :refs/tags/vX; git tag vX; git push origin vX`.
 
 ### Dry runs
 
@@ -89,11 +132,53 @@ Do a dry run before the first real run after any change to this file.
 ### macOS
 
 Off until the variable `CATALASE_BUILD_MAC` is `true`. Do a dry run first: the macOS build has not run on GitHub
-runners yet. It builds Apple silicon on `macos-26` and Intel on `macos-26-intel`, each natively, because the Python
+runners yet. It builds Apple silicon on `macos-15` and Intel on `macos-15-intel`, each natively, because the Python
 backend cannot be cross-compiled. Both need macOS 13 or newer (Electron 45). GitHub is phasing out Intel
 runners: `macos-15-intel` is the last x86_64 image and is supported until August 2027, so Intel builds end then.
-Change the runner in the matrix if `macos-26-intel` goes first. Unsigned builds work, but the first launch needs right-click > Open, and the app does not update
+Change the runner in the matrix when `macos-15-intel` is retired. Unsigned builds work, but the first launch needs right-click > Open, and the app does not update
 itself on macOS. Signing and notarization use `release/mac-keychain.sh` with the `MAC_*` and `APPLE_*` secrets.
+
+### macOS on your own Mac
+
+GitHub's macOS runners can be slow to start (the arm64 queue has failed with "job was not acquired" under load).
+You can build either installer on a Mac you control by registering it as a self-hosted runner. Everything else is
+unchanged: the same `mac` jobs run, stage to the same staging bucket and hand their digest to the same `gate`, so
+there is still one publishing path and no signing certificate leaves GitHub's secret store.
+
+**Recommended split: Apple silicon on your Mac, Intel on GitHub.** Each installer needs a native build (the frozen
+Python backend cannot be cross-compiled). An Apple silicon Mac (an M-series Mac mini) builds the arm64 installer
+natively with no Rosetta and no Intel Python. The Intel installer stays on GitHub's `macos-15-intel` runner, which has
+not had the queue problem. That avoids building Intel on Apple silicon: it needs Rosetta and an Intel-capable Python,
+and Homebrew does not support its Intel prefix (`/usr/local`) on Apple silicon.
+
+1. **Prepare the Mac.** From a checkout, run `release/mac-runner-setup.sh check` and fix what it lists: the Xcode
+   command line tools, the AWS CLI (`brew install awscli`), Python 3.12 for Apple silicon and about 30 GB free.
+2. **Register it.** In the repository open Settings > Actions > Runners > New self-hosted runner > macOS and copy the
+   token, then run
+   `release/mac-runner-setup.sh install --url https://github.com/OWNER/REPO --token <token>`.
+   It installs the runner as a LaunchAgent with the label `catalase-mac`. It runs while you are logged in, which code
+   signing needs, so keep the Mac awake (`sudo pmset -a sleep 0`), logged in and online during a release.
+3. **Point the arm64 build at it.** Set the variable `CATALASE_MAC_RUNNER_ARM64` to `catalase-mac`. Leave
+   `CATALASE_MAC_RUNNER_X64` unset to keep Intel on GitHub's runner. Remove the variable to go back to GitHub's runner.
+4. Run a dry run (Actions > Release > Run workflow). The first step on your Mac is a check that it has what it needs.
+
+**If GitHub's Intel runner is not an option** (it is being retired: `macos-15-intel` is the last Intel image,
+supported until August 2027):
+- A second-hand Intel Mac mini as a second runner (`release/mac-runner-setup.sh install ... --labels catalase-mac-x64`,
+  then `CATALASE_MAC_RUNNER_X64=catalase-mac-x64`) builds Intel natively with no Rosetta. Install Python 3.12 from
+  python.org, no Homebrew needed. macOS 26 is the last release that runs on Intel Macs.
+- Building Intel on the Apple silicon Mac works only with Rosetta and a Python that has an x86_64 slice (the python.org
+  "macOS 64-bit universal2 installer"; the build script finds it). Some dependencies (cryptography) may then compile
+  from source. Check it with `release/mac-runner-setup.sh check --arch x64`. Treat it as a stopgap.
+
+**Security.** A self-hosted runner runs whatever the job checks out, and this repository is public. The workflow skips
+the `mac` job for pull requests while any `CATALASE_MAC_RUNNER*` variable is set, but also set Settings > Actions >
+General > "Fork pull request workflows" to require approval for all outside collaborators, keep the runner in a runner
+group that only this repository can use, and use a Mac that holds nothing else you care about (a build runs repository
+code and npm packages with the signing keychain unlocked).
+
+Each job starts from a clean checkout; the npm, pip and Electron download caches in your home folder stay warm, so a
+rebuild is much faster than on a fresh GitHub runner.
 
 ### Homebrew
 
@@ -122,14 +207,19 @@ The Windows job also runs the black-box Playwright suite from the separate
 The installer is installed silently on the runner, so it never leaves the job.
 One-time setup:
 
-- Secret `E2E_REPO_TOKEN`: a token that can read the test repo.
+- Suite location: the copy committed at `release/e2e/` (`suite/` holds the Playwright project with its `package-lock.json`,
+  `scripts/` the install and uninstall scripts; see `release/e2e/README.md`) is used first and needs no token. Otherwise the
+  workflow checks out the separate test repo and needs the secret below. The folder is `suite/`, not `build/`, because the
+  repository ignores every `build/` folder.
+- Secret `E2E_REPO_TOKEN` (only when the suite is not in `release/e2e/`): a token that can read the test repo.
 - Variable `CATALASE_E2E_REPO` (optional): defaults to `betagalmalabs-cyber/catalase-test`.
 - Variable `CATALASE_E2E_REQUIRED=true` (recommended once it works): without the token the
   step only warns and the release goes out untested at the UI level; with this set, a
   missing token fails the release.
 
 It runs `npm run test:ci` (everything except `@live-ai`, which needs Ollama and a model, and
-`@known-bug` guards). The suite pins one worker and takes about 45 minutes on a developer
+`@known-bug` guards; the `discover-*` selector dumps are skipped on CI). A failing test fails the release,
+so tag a test `@known-bug` while its app bug is open. The suite pins one worker and takes about 45 minutes on a developer
 machine; the job allows up to 90 minutes for it. The first runs on a GitHub runner are the
 real measure of time and flakiness, so expect to adjust. The report is kept as the
 `playwright-report-<run id>` artifact for 14 days. To run it by hand against any installer,
