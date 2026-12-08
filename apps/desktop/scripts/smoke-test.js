@@ -67,9 +67,16 @@ async function main() {
     await check('S2', 'the preload bridge reports this build', async () => {
       const info = await page.evaluate(() => (window.catalase && typeof window.catalase.getAppInfo === 'function' ? window.catalase.getAppInfo() : null));
       if (!info) throw new Error('window.catalase.getAppInfo is not exposed');
-      if (info.version !== pkg.version) throw new Error(`version ${info.version}, package.json says ${pkg.version}`);
       if (info.label !== pkg.releaseLabel) throw new Error(`label ${info.label}, package.json says ${pkg.releaseLabel}`);
-      if (info.channel !== channelOf(pkg.version)) throw new Error(`channel ${info.channel}, expected ${channelOf(pkg.version)}`);
+      // The harness starts main/main.js, and Electron then finds no package.json beside it, so
+      // app.getVersion() (and the channel derived from it) is Electron's own version, not this
+      // build's. Only check them when the app did read its package.json; the packaged installer
+      // is checked for its exact version by the E2E install step.
+      const fromPackageJson = info.version !== info.electron;
+      if (fromPackageJson) {
+        if (info.version !== pkg.version) throw new Error(`version ${info.version}, package.json says ${pkg.version}`);
+        if (info.channel !== channelOf(pkg.version)) throw new Error(`channel ${info.channel}, expected ${channelOf(pkg.version)}`);
+      }
       return `${info.label}, ${info.channel}, electron ${info.electron}`;
     });
 
