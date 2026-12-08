@@ -42,10 +42,12 @@ DIGEST="$(bash "$HERE/manifest-digest.sh" "$DIR" ${FLAG[@]+"${FLAG[@]}"})"
 cd "$DIR"
 shopt -s nullglob nocaseglob
 pats=(*.exe *.dmg *.zip *.AppImage *.deb *.rpm *.blockmap); [[ $FEEDS -eq 1 ]] && pats+=(*.yml)
-declare -A seen=()
+# Each file once (the case-insensitive globs can match a name twice). A newline-separated list, not an
+# associative array: macOS ships bash 3.2, which has no declare -A.
+seen=$'\n'; nseen=0
 for f in "${pats[@]}"; do
-  [[ -f "$f" && "$f" != builder-debug.yml && -z "${seen[$f]:-}" ]] || continue
-  seen[$f]=1
+  [[ -f "$f" && "$f" != builder-debug.yml && "$seen" != *$'\n'"$f"$'\n'* ]] || continue
+  seen+="$f"$'\n'; nseen=$((nseen + 1))
   dest="s3://${R2_STAGING_BUCKET}/staging/${GITHUB_RUN_ID}/${PREFIX}/${f}"
   if [[ $DRY -eq 1 ]]; then echo "+ aws s3 cp $f $dest"; else
     aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" s3 cp "$f" "$dest" --no-progress
@@ -54,4 +56,4 @@ done
 cd "$START"
 mkdir -p "$(dirname "$OUT")"
 printf '%s\n' "$DIGEST" > "$OUT"
-echo "staged ${#seen[@]} file(s) as ${PREFIX}; digest $DIGEST"
+echo "staged ${nseen} file(s) as ${PREFIX}; digest $DIGEST"

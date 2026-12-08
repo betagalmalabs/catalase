@@ -42,7 +42,11 @@ if (-not $exePath) {
     throw "Install produced no Catalase.exe in any known location ($($candidates -join '; ')) - the silent flag may be wrong for this installer."
 }
 $actual = (Get-Item $exePath).VersionInfo.ProductVersion
-if ($ExpectedVersion -and $actual -notlike "$ExpectedVersion*") {
-    throw "Installed Catalase reports version $actual, expected $ExpectedVersion*"
+# Windows stores a file version as four numbers, so a pre-release such as 1.0.0-alpha.8 shows up as
+# 1.0.0.0 on the exe. Compare the numeric part only; the full semver version is checked by the suite
+# itself (CATALASE_EXPECTED_VERSION against what the app reports in About).
+$expectedCore = ($ExpectedVersion -split '[-+]')[0]
+if ($expectedCore -and $actual -notlike "$expectedCore*") {
+    throw "Installed Catalase reports version $actual, expected $expectedCore* (from $ExpectedVersion)"
 }
 Write-Host "Catalase $actual installed at $exePath"
