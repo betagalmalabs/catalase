@@ -154,9 +154,21 @@ chmod +x node_modules/node-pty/prebuilds/darwin-*/spawn-helper 2>/dev/null || tr
 npm run check:version
 npm run build:renderer
 npm run build-info
-rm -rf dist-mac
 EB_ARCH=(); for a in "${ARCHES[@]}"; do EB_ARCH+=("--$a"); done
-npx electron-builder --mac "${EB_ARCH[@]}" --publish never --config electron-builder.config.js -c.directories.output=dist-mac
+# Spotlight indexing a freshly mounted disk image is what makes hdiutil answer "Resource busy" when the
+# DMG is detached, a known flake on CI Macs. Turn indexing off where passwordless sudo exists (GitHub's
+# runners; skipped silently elsewhere), and retry the packaging, because the failure is intermittent.
+sudo -n mdutil -a -i off >/dev/null 2>&1 || true
+built=0
+for attempt in 1 2 3; do
+  # Eject anything an earlier attempt left mounted, and start from an empty output folder.
+  for v in /Volumes/Catalase*; do [[ -d "$v" ]] && hdiutil detach -force "$v" >/dev/null 2>&1 || true; done
+  rm -rf dist-mac
+  if npx electron-builder --mac "${EB_ARCH[@]}" --publish never --config electron-builder.config.js -c.directories.output=dist-mac; then built=1; break; fi
+  echo "warning: electron-builder failed (attempt $attempt of 3)"
+  [[ $attempt -lt 3 ]] && sleep $((attempt * 20))
+done
+[[ $built -eq 1 ]] || die "electron-builder failed 3 times; see the log above (a repeated 'Resource busy' means the Mac cannot detach disk images: restart it, or build on another runner)"
 
 # ---- Check what was built -------------------------------------------------------------------------------------
 step "Checking the packages"
