@@ -49,6 +49,9 @@ name: Release
 #   Variables: CATALASE_GATE_URL, CATALASE_SIGNING (azure|cert, Windows,
 #              optional), CATALASE_BUILD_MAC (true to build macOS),
 #              CATALASE_MAC_SIGNING (true to sign and notarize macOS),
+#              CATALASE_MAC_REQUIRED (true: any failed macOS build stops the
+#              release. Unset, each Mac build stands alone: a failed one is
+#              left out and the others still publish),
 #              CATALASE_MAC_RUNNER_ARM64 / CATALASE_MAC_RUNNER_X64 (label of your
 #              own Mac, to build that macOS installer there instead of on
 #              GitHub's runner; CATALASE_MAC_RUNNER sets both),
@@ -686,11 +689,16 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.check.outputs.publish == 'true'
       && needs.windows.result == 'success' && needs.linux.result == 'success'
-      && (needs.mac.result == 'success' || needs.mac.result == 'skipped')
+      && (needs.mac.result == 'success' || needs.mac.result == 'skipped'
+      || (vars.CATALASE_MAC_REQUIRED != 'true' && needs.mac.result == 'failure'))
       && (needs.ci.result == 'success' || needs.ci.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: ${{ needs.check.outputs.gate_environment }}
+    # Which macOS builds were published, for the release notes and the Homebrew tap.
+    outputs:
+      mac_arm64: ${{ steps.fetch.outputs.mac_arm64 }}
+      mac_x64: ${{ steps.fetch.outputs.mac_x64 }}
     env:
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
     steps:
@@ -746,6 +754,7 @@ jobs:
           path: digests
           merge-multiple: true
       - name: Fetch the staged builds and check each against its digest
+        id: fetch
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_STAGING_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_STAGING_SECRET_ACCESS_KEY }}
@@ -756,7 +765,19 @@ jobs:
           set -euo pipefail
           EP="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
           want="windows linux"
-          if [ "$MAC_RESULT" = success ]; then want="$want mac-arm64 mac-x64"; fi
+          # A macOS build records its digest only after it has staged every file, so a digest means that build
+          # is complete. Each one stands alone: a build that failed has none and is simply left out.
+          have_arm64=false; have_x64=false
+          if [ -f digests/digest-mac-arm64.txt ]; then have_arm64=true; want="$want mac-arm64"; fi
+          if [ -f digests/digest-mac-x64.txt ]; then have_x64=true; want="$want mac-x64"; fi
+          if [ "$MAC_RESULT" = success ] && { [ $have_arm64 = false ] || [ $have_x64 = false ]; }; then
+            echo "::error::Both macOS builds succeeded but a digest is missing, so nothing is published."; exit 1
+          fi
+          if [ "$MAC_RESULT" = failure ]; then
+            [ $have_arm64 = true ] || echo "::warning title=macOS Apple silicon not published::That build failed, so this release has no mac-arm64 file. The other builds are published."
+            [ $have_x64 = true ] || echo "::warning title=macOS Intel not published::That build failed, so this release has no mac-x64 file. The other builds are published."
+          fi
+          { echo "mac_arm64=$have_arm64"; echo "mac_x64=$have_x64"; } >> "$GITHUB_OUTPUT"
           mkdir -p stage artifacts
           for p in $want; do
             test -f "digests/digest-$p.txt" || { echo "::error::No digest was recorded for $p, so it cannot be published."; exit 1; }
@@ -874,7 +895,7 @@ jobs:
             SmartScreen shows "Windows protected your PC": choose
             **More info**, then **Run anyway**.
 
-            ${{ vars.CATALASE_BUILD_MAC == 'true' && '**macOS:** open the .dmg for your Mac: mac-arm64 for Apple silicon, mac-x64 for Intel. An unsigned build is blocked on first launch: right-click the app and choose Open (details in docs/INSTALLING.md).' || '**macOS:** not included in this release.' }}
+            ${{ (needs.gate.outputs.mac_arm64 == 'true' || needs.gate.outputs.mac_x64 == 'true') && format('**macOS:** open the .dmg for your Mac. {0}{1}An unsigned build is blocked on first launch: right-click the app and choose Open (details in docs/INSTALLING.md).', needs.gate.outputs.mac_arm64 == 'true' && 'mac-arm64 is for Apple silicon. ' || '', needs.gate.outputs.mac_x64 == 'true' && 'mac-x64 is for Intel. ' || '') || '**macOS:** not included in this release.' }}
 
             **Linux:** use the `.AppImage` (updates itself), the `.deb`
             (Debian, Ubuntu) or the `.rpm` (Fedora, RHEL, openSUSE). The
@@ -891,7 +912,8 @@ jobs:
   publish-homebrew:
     name: Update the Homebrew tap
     needs: [check, gate]
-    if: ${{ !cancelled() && needs.gate.result == 'success' && vars.CATALASE_BUILD_MAC == 'true' && vars.CATALASE_HOMEBREW_TAP != '' }}
+    # The cask covers both Macs, so it waits until both were published.
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.mac_arm64 == 'true' && needs.gate.outputs.mac_x64 == 'true' && vars.CATALASE_HOMEBREW_TAP != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: homebrew-tap

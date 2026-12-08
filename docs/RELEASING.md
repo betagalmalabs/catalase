@@ -65,6 +65,7 @@ Create these in the repository settings. Move the signing secrets out of the rep
 | Variables | `CATALASE_GATE_URL` | The gate origin. |
 | Repository **secrets** | `R2_ACCOUNT_ID`, `R2_BUCKET` (release bucket), `R2_STAGING_BUCKET` (a second, private bucket for builds on their way to the gate) | Secrets, not variables: Actions masks a secret everywhere in the log, but prints a variable as plain text in the header of the very step that tries to mask it. |
 | Variables | `CATALASE_BUILD_MAC` | `true` to build macOS (see below). Unset: no macOS build. |
+| Variables | `CATALASE_MAC_REQUIRED` | `true` to make any failed macOS build stop the release (use it for a stable release). Unset: the Apple silicon and Intel builds stand alone, and a failed one is left out while Windows, Linux and the other Mac build publish. |
 | Variables | `CATALASE_MAC_RUNNER_ARM64`, `CATALASE_MAC_RUNNER_X64` (or `CATALASE_MAC_RUNNER` for both) | Label of your own Mac, to build that installer there instead of on GitHub's runner (see "macOS on your own Mac"). Unset: GitHub's. |
 | Variables | `CATALASE_MAC_SIGNING` | `true` once the macOS secrets below exist. |
 | Variables | `CATALASE_HOMEBREW_TAP` | `owner/homebrew-name` of your tap (optional). |
@@ -137,6 +138,17 @@ backend cannot be cross-compiled. Both need macOS 13 or newer (Electron 45). Git
 runners: `macos-15-intel` is the last x86_64 image and is supported until August 2027, so Intel builds end then.
 Change the runner in the matrix when `macos-15-intel` is retired. Unsigned builds work, but the first launch needs right-click > Open, and the app does not update
 itself on macOS. Signing and notarization use `release/mac-keychain.sh` with the `MAC_*` and `APPLE_*` secrets.
+
+**"The job was not acquired by Runner of type hosted ... capacity constraints."** This is GitHub failing to hand out a
+macOS machine, not a problem in the build. Nothing has started, so re-run the failed job (Re-run failed jobs) a little
+later; queues are shortest outside US working hours. If it keeps happening, build Apple silicon on your own Mac
+(`CATALASE_MAC_RUNNER_ARM64`, see below).
+
+**One Mac build failing does not stop the others.** The Apple silicon and Intel builds are separate jobs that stage
+separately. The gate publishes Windows, Linux and every Mac build that finished, warns about the one that did not, and
+the release notes list only the Mac files that exist. The Homebrew cask needs both Macs, so it is updated only when both
+were published. Set `CATALASE_MAC_REQUIRED=true` to stop the whole release on any Mac failure instead. Re-running the
+failed Mac job after the gate has finished does not add its file to that release; it goes out with the next one.
 
 ### macOS on your own Mac
 
