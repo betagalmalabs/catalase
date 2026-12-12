@@ -104,6 +104,12 @@ def main() -> None:
         # non-frozen layout (Path(__file__).parent / "data").
         "--add-data",
         f"{ROOT / 'data' / 'model_catalog_baseline.json'}{add_data_sep}data",
+        # cost_tracker.py loads data/pricing.json at import time (the price
+        # table that the budget cap is enforced against) and refuses to start
+        # without it, so a build that forgot this line would produce a backend
+        # that never answers /health. Same "data/" destination as above.
+        "--add-data",
+        f"{ROOT / 'data' / 'pricing.json'}{add_data_sep}data",
         # llamacpp_worker.py is spawned as a standalone subprocess under a
         # separate, user-chosen interpreter (see llamacpp_external.py's
         # check_interpreter()) -- nothing in main.py imports it, so

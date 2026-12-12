@@ -1,58 +1,93 @@
 """Cost Meter & Budget Cap (spec Section 4 / UT-04, IT-05, E2E-08, PT-09).
 
-Token counting is arithmetic; provider pricing needs periodic manual sync
-(Risk Register, Section 11) since providers change prices without notice.
+Token counting is arithmetic; provider pricing lives in data/pricing.json and
+is refreshed by a scheduled job (Risk Register, Section 11) since providers
+change prices without notice.
 """
 from __future__ import annotations
 
-# USD per 1K tokens, output-weighted estimate. Sync this table periodically
-# (Risk Register: "prices change without notice"). Keys match the litellm-
-# qualified model strings the renderer's model selector actually sends
-# (renderer/src/modelSelector.js) plus the bare Ollama tags used for local
-# models — kept in sync manually since there's no shared source of truth
-# between the JS selector and this Python pricing table yet.
-PRICE_PER_1K_TOKENS = {
-    "qwen2.5-coder:1.5b": 0.0,
-    "qwen2.5-coder:7b": 0.0,
-    "llama3.1:8b": 0.0,
-    "anthropic/claude-sonnet-5": 0.003,
-    "openai/gpt-4o": 0.0025,
-    "gemini/gemini-2.0-flash": 0.0004,
-    "openrouter/auto": 0.003,
-    # Subscription / coding-plan providers. Billing happens entirely on the
-    # vendor's side against a flat monthly fee, so Catalase has no basis to
-    # meter them. $0.00 here is not a claim that the usage is free — it
-    # means this tool cannot price it, and the UI says "subscription"
-    # instead of showing a running total. Inventing a per-token number
-    # would be actively misleading.
-    "claude-code-cli": 0.0,
-    "github-copilot-cli": 0.0,
-    "openai-codex-cli": 0.0,
-    "gemini-cli": 0.0,
-    "qwen-code-cli": 0.0,
-    "amazon-q-cli": 0.0,
-    "opencode-cli": 0.0,
-    "openai/glm-5.3": 0.0,
-    "openai/glm-5.3-flash": 0.0,
-    "openai/glm-4.6": 0.0,
-    "openai/glm-4.5-air": 0.0,
+import json
+import math
+import sys
+from datetime import date
+from pathlib import Path
+
+# Prices live in data/pricing.json, not in this file. That file is refreshed
+# weekly by .github/workflows/pricing-refresh.yml (scripts/pricing/
+# update-pricing.mjs), which opens a pull request for a human to review. The
+# unit is USD per 1K OUTPUT tokens: this meter counts output tokens only
+# (add_tokens), so the number that matters is the provider's output price per
+# million divided by 1000. input_per_1k is recorded in the file for reference
+# but not metered, so the real bill is higher than this meter shows. Keys
+# match the litellm-qualified model strings the renderer's model selector
+# sends (renderer/src/modelSelector.js) plus the bare Ollama tags used for
+# local models.
+PRICING_PATH = Path(getattr(sys, "_MEIPASS", Path(__file__).parent)) / "data" / "pricing.json"
+PRICING_SCHEMA_VERSION = 1
+PRICING_UNIT = "usd_per_1k_output_tokens"
+
+
+class PricingFileError(RuntimeError):
+    """data/pricing.json is missing or invalid. Raised instead of returning a
+    partial table: a missing price is metered as $0.00, which means the budget
+    cap would silently never fire, so starting up broken is the safer failure."""
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def load_pricing(path: Path = PRICING_PATH) -> dict:
+    """Read and validate the pricing file. Returns the parsed document."""
+    try:
+        doc = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise PricingFileError(f"pricing file not found: {path}") from None
+    except (OSError, ValueError) as exc:
+        raise PricingFileError(f"pricing file unreadable ({path}): {exc}") from None
+
+    if not isinstance(doc, dict):
+        raise PricingFileError(f"{path}: top level must be an object")
+    if doc.get("schema_version") != PRICING_SCHEMA_VERSION:
+        raise PricingFileError(f"{path}: schema_version must be {PRICING_SCHEMA_VERSION}, got {doc.get('schema_version')!r}")
+    if doc.get("unit") != PRICING_UNIT:
+        raise PricingFileError(f"{path}: unit must be {PRICING_UNIT!r}, got {doc.get('unit')!r}")
+    try:
+        date.fromisoformat(doc.get("last_verified", ""))
+    except (TypeError, ValueError):
+        raise PricingFileError(f"{path}: last_verified must be an ISO date (YYYY-MM-DD)") from None
+    max_age = doc.get("max_age_days")
+    if not isinstance(max_age, int) or isinstance(max_age, bool) or max_age <= 0:
+        raise PricingFileError(f"{path}: max_age_days must be a positive integer")
+    models = doc.get("models")
+    if not isinstance(models, dict) or not models:
+        raise PricingFileError(f"{path}: models must be a non-empty object")
+    for name, entry in models.items():
+        if not isinstance(entry, dict) or not _is_number(entry.get("output_per_1k")) or entry["output_per_1k"] < 0:
+            raise PricingFileError(f"{path}: models[{name!r}].output_per_1k must be a number >= 0")
+    return doc
+
+
+_PRICING = load_pricing()
+
+PRICE_PER_1K_TOKENS: dict[str, float] = {
+    name: float(entry["output_per_1k"]) for name, entry in _PRICING["models"].items()
 }
 
-# When the table above was last checked against published provider pricing.
-# Providers change prices without notice (Risk Register, Section 11), and a
-# stale table silently mis-reports spend — a budget cap built on wrong
-# numbers is worse than no cap, because the user trusts it. The CI
-# price-sync job opens an issue once this passes PRICE_TABLE_MAX_AGE_DAYS.
-PRICE_TABLE_LAST_VERIFIED = "2026-09-01"
-PRICE_TABLE_MAX_AGE_DAYS = 90
+# When the file was last checked against published provider pricing. Providers
+# change prices without notice (Risk Register, Section 11), and a stale table
+# silently mis-reports spend: a budget cap built on wrong numbers is worse
+# than no cap, because the user trusts it. The refresh job bumps this only
+# when every refreshable model was confirmed; scheduled-checks.yml opens an
+# issue once it passes PRICE_TABLE_MAX_AGE_DAYS.
+PRICE_TABLE_LAST_VERIFIED: str = _PRICING["last_verified"]
+PRICE_TABLE_MAX_AGE_DAYS: int = _PRICING["max_age_days"]
 
 
 def price_table_age_days(today: str | None = None) -> int:
     """Days since the pricing table was last verified. Exposed rather than
     kept private so the staleness can be surfaced instead of the app
     quietly trusting old numbers."""
-    from datetime import date
-
     verified = date.fromisoformat(PRICE_TABLE_LAST_VERIFIED)
     now = date.fromisoformat(today) if today else date.today()
     return (now - verified).days

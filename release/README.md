@@ -22,7 +22,8 @@ Headlines of 1.0.0-alpha.8:
   packaging files runs a full dry run. The black-box UI tests run on the built Windows installer before anything
   is staged, and an Electron smoke test runs in CI.
 - **macOS builds (Apple silicon and Intel)** are part of the workflow, off until `CATALASE_BUILD_MAC` is
-  set to `true`.
+  set to `true`. Each architecture is built on its own runner and published on its own: a failed Mac build is
+  left out and the rest of the release goes ahead, unless `CATALASE_MAC_REQUIRED` is `true`.
 
 Earlier notes: [1.0.0-alpha.7](RELEASE_NOTES_1.0.0-alpha.7.md) (image attachments in every chat mode),
 [1.0.0-alpha.6](RELEASE_NOTES_1.0.0-alpha.6.md) (the full model catalog in the picker).
@@ -58,10 +59,14 @@ Pushing a tag such as `v1.0.0-alpha.8` runs `.github/workflows/release.yml`:
    on Windows, the Electron smoke test. A separate check confirms the tag matches the version in `package.json`.
 2. **Build jobs** (Windows, Linux and, if enabled, macOS Apple silicon and Intel) build the installers. They hold
    the signing keys and a staging-bucket token only. The Windows job also installs the new installer on the
-   runner and runs the UI tests against it.
+   runner and runs the UI tests against it. The Mac builds run on GitHub's `macos-15` (Apple silicon) and
+   `macos-15-intel` (Intel) runners, or on your own Mac when `CATALASE_MAC_RUNNER_ARM64` or
+   `CATALASE_MAC_RUNNER_X64` names one.
 3. **Staging:** each build uploads its files to a private staging bucket with a SHA-256 digest of the file list.
 4. **Gate:** the only job that can write to the release bucket. It re-checks every file against its digest,
-   then publishes. Alpha releases publish at once; a stable release waits for a reviewer's approval.
+   then publishes each platform on its own. Alpha releases publish at once; a stable release waits for a
+   reviewer's approval. A platform whose build failed is reported and left out; set `CATALASE_MAC_REQUIRED` to
+   `true` for a stable release so that a missing Mac build stops it.
 5. **GitHub release** is drafted with the notes and the checksums. Installers are not attached to it.
 
 A pull request, a branch push or a manual run without a tag is a **dry run**: it builds and checks, and
@@ -76,17 +81,35 @@ The checks that guard a release; a failure in the release workflow stops it befo
 | Electron smoke test: the app starts, the window renders, the renderer is isolated | `ci.yml`, run locally with `npm run test:smoke` in `apps/desktop` |
 | UI tests (Playwright) on the installed Windows app | the Windows build job, from [`e2e/`](e2e) with `npm run test:ci` |
 | No personal paths or other private data in the repository | `pii-gate.yml` on every pull request and push to `main` (`scripts/pii-gate`) |
+| Every cloud model in the catalog has a price for the cost meter | the backend tests in `ci.yml` (`tests/test_pricing_file.py`) |
 
 Setup, secrets, dry runs, signing and the macOS runners are in [`docs/RELEASING.md`](../docs/RELEASING.md).
+
+### Between releases
+
+Two workflows run on a schedule and are not part of a release:
+
+- `scheduled-checks.yml` opens an issue when the cost-meter price table
+  (`packages/ai-backend/data/pricing.json`) is more than 90 days old, and runs the provider adapter suite against
+  the pinned LiteLLM to catch provider API drift.
+- `pricing-refresh.yml` runs every Monday. It compares the price table with LiteLLM's published prices, never
+  accepts a single change of more than 10x, lists new models from the major providers, and opens a pull request
+  for a person to review. It needs the repository setting that lets GitHub Actions create pull requests. How it
+  works, and how to add a model, is in [`scripts/pricing/README.md`](../scripts/pricing/README.md).
+
+The price table is bundled into the frozen backend, so a refreshed table reaches users with the next release.
 
 ---
 
 ## Known limitations
 
 - Windows and Linux installers are released; macOS builds are new and only appear on releases that switched
-  the macOS build on
-- Installers are not code-signed: Windows SmartScreen and macOS Gatekeeper warn on first launch (macOS: right-click the
-  app and choose *Open*). macOS builds do not update themselves yet
+  the macOS build on. The Intel build has passed on GitHub's runner; the Apple silicon build has failed there on
+  runner capacity ("Internal server error"), so build it on your own Mac (`CATALASE_MAC_RUNNER_ARM64`)
+- Installers are not code-signed or notarized: Windows SmartScreen and macOS Gatekeeper warn on first launch (macOS:
+  right-click the app and choose *Open*). macOS builds do not update themselves yet, and neither do the `.deb` and `.rpm`
+- Cost-meter prices are a table shipped inside each build; a price change at a provider reaches users with the
+  next release
 - Local models need Ollama or llama.cpp installed and running
 - Anthropic, OpenAI and Google model lists come from the curated catalog (updatable remotely via catalase.dev);
   live per-provider discovery covers Zhipu, Z.ai Coding Plan, Groq and xAI

@@ -58,12 +58,13 @@ def test_it05_first_two_expert_tasks_use_cloud_then_rest_downgrade_with_alert_at
     # connections — a separate connection per task would reset to a fresh
     # budget every time and could never reach the cap at all.
     #
-    # The cap value matters: each task's fake response costs ~$0.00078 at
-    # anthropic/claude-sonnet-5's $0.003/1K rate (measured directly from
-    # CostTracker, not guessed) — $0.01 never crosses zero across 5 tasks,
-    # which silently made an earlier version of this test pass by never
-    # actually exercising the cap. $0.0015 crosses to negative exactly after
-    # task 0, reproducing the "first 1-2 use cloud, rest downgrade" shape.
+    # The cap value matters: each task's fake response costs ~$0.0026 at
+    # anthropic/claude-sonnet-5's $0.010/1K output rate (the earlier
+    # $0.00078 measurement at the old $0.003/1K rate, rescaled — re-measure
+    # via CostTracker.add_tokens if the rate changes again). At the old rate a
+    # $0.01 cap never crossed zero across 5 tasks, which silently made an
+    # earlier version of this test pass by never actually exercising the cap. $0.0015 is crossed by the very first
+    # task's cost, reproducing the "first 1-2 use cloud, rest downgrade" shape.
     BUDGET_CAP = 0.0015
     alerts = []
     with client.websocket_connect("/") as ws:
@@ -94,7 +95,7 @@ def test_it05_user_is_notified_on_every_downgraded_task_not_just_the_first(monke
     notified' just as much as no alert at all."""
     async def fake_cloud_stream(*, model, message, api_keys, images=None, effort=None, thinking=False):
         # Must be enough text to actually cross the cap: cost is priced per
-        # 1K tokens (anthropic/claude-sonnet-5 = $0.003/1K), so a couple of
+        # 1K tokens (anthropic/claude-sonnet-5 = $0.010/1K), so a couple of
         # short tokens never reaches even a $0.001 cap — that produced a
         # false "0 alerts fired" reading before this was sized realistically.
         for _ in range(20):

@@ -20,25 +20,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          python-version: "3.12"
+          node-version: "24.18.0"
 
       - name: Check how old the pricing table is
         id: check
-        working-directory: packages/ai-backend
         run: |
           # Providers change prices without notice (Risk Register, Section
           # 11). A stale table silently mis-reports spend, and a budget cap
           # built on wrong numbers is worse than no cap because the user
-          # trusts it. This does NOT scrape provider sites — pricing pages
-          # are unstructured marketing HTML and a scraper that silently
-          # mis-parses one would be worse than a human reminder.
-          AGE=$(python -c "import cost_tracker; print(cost_tracker.price_table_age_days())")
-          STALE=$(python -c "import cost_tracker; print(int(cost_tracker.price_table_is_stale()))")
-          echo "age=$AGE" >> "$GITHUB_OUTPUT"
-          echo "stale=$STALE" >> "$GITHUB_OUTPUT"
-          echo "Pricing table is $AGE days old."
+          # trusts it. pricing-refresh.yml normally keeps the file current;
+          # this is the backstop for when that job is failing or disabled.
+          node scripts/pricing/update-pricing.mjs --check | tee -a "$GITHUB_OUTPUT"
 
       - name: Open a tracking issue if the table is stale
         if: steps.check.outputs.stale == '1'
@@ -59,10 +53,14 @@ jobs:
               owner: context.repo.owner, repo: context.repo.repo,
               title, labels: ['pricing'],
               body: [
-                `\`PRICE_PER_1K_TOKENS\` in \`packages/ai-backend/cost_tracker.py\` was last verified ${age} days ago.`,
+                `\`packages/ai-backend/data/pricing.json\` was last verified ${age} days ago.`,
                 '',
-                'Check each priced model against the provider\'s current published rate, update the table,',
-                'and bump `PRICE_TABLE_LAST_VERIFIED`.',
+                'The weekly "Pricing refresh" workflow (`.github/workflows/pricing-refresh.yml`) should have kept it current,',
+                'so look at its recent runs first: it fails when an active model is missing upstream or a rate change over 10x is refused,',
+                'and it only opens a pull request that a person has to merge.',
+                '',
+                'If it cannot be fixed, check each priced model against the provider\'s current published rate,',
+                'update the file, and set `last_verified`.',
                 '',
                 'This matters because the budget cap is enforced against these numbers — if they are wrong,',
                 'the cap silently enforces the wrong limit and the user has no way to know.',

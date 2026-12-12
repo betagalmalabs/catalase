@@ -86,8 +86,8 @@
       "context_window": 200000,
       "thinking_capable": false,
       "effort_capable": false,
-      "price_per_1k_input": 0.0008,
-      "price_per_1k_output": 0.004,
+      "price_per_1k_input": 0.0001,
+      "price_per_1k_output": 0.0005,
       "flags": ["new"]
     },
     {
@@ -122,8 +122,8 @@
       "context_window": 200000,
       "thinking_capable": true,
       "effort_capable": true,
-      "price_per_1k_input": 0.015,
-      "price_per_1k_output": 0.075,
+      "price_per_1k_input": 0.005,
+      "price_per_1k_output": 0.025,
       "flags": ["deprecated"]
     },
     {
@@ -254,8 +254,8 @@
       "context_window": 1048576,
       "thinking_capable": true,
       "effort_capable": true,
-      "price_per_1k_input": 0.002,
-      "price_per_1k_output": 0.01,
+      "price_per_1k_input": 0.004,
+      "price_per_1k_output": 0.02,
       "flags": ["new"]
     },
     {
@@ -279,7 +279,7 @@
       "thinking_capable": true,
       "effort_capable": false,
       "price_per_1k_input": 0.00125,
-      "price_per_1k_output": 0.005,
+      "price_per_1k_output": 0.01,
       "flags": []
     },
     {
@@ -302,8 +302,8 @@
       "context_window": 1000000,
       "thinking_capable": false,
       "effort_capable": false,
-      "price_per_1k_input": 0.000075,
-      "price_per_1k_output": 0.0003,
+      "price_per_1k_input": 0.0001,
+      "price_per_1k_output": 0.0004,
       "flags": ["deprecated"]
     },
     {
@@ -326,8 +326,8 @@
       "context_window": 1000000,
       "thinking_capable": false,
       "effort_capable": false,
-      "price_per_1k_input": 0.0011,
-      "price_per_1k_output": 0.0035,
+      "price_per_1k_input": 0.0014,
+      "price_per_1k_output": 0.0044,
       "flags": []
     },
     {

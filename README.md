@@ -37,10 +37,10 @@ Catalase is alpha software. Expect rough edges, and please report them.
 | Editor | Monaco-based editor with tabs, a diff viewer, Python diagnostics and hover, an integrated terminal, a file tree and a git panel |
 | Inline suggestions | Ghost-text completion from a local model as you type |
 | Chat | Streaming answers with clickable `file.py:42` references, `@` file mentions, image attachments and side questions (`/btw`) |
-| Agent mode | The model reads files, writes files and runs commands inside your project, under the permission level you choose. Every file write can be undone |
+| Agent mode | The model reads files, writes files and runs commands inside your project, under the permission level you choose. Every file write can be undone, and Rewind returns the files and the conversation to an earlier message. Tools from MCP servers you configure are added to its own |
 | Models | Local models through Ollama or llama.cpp, cloud models through your own API keys, and subscription plans through the vendor's own CLI. Switch at any time from one dropdown |
 | Marketplace | A catalog of open models, each labelled by whether it fits your machine's RAM and VRAM right now |
-| Memory | Conversation history per project, and `/remember` notes that are fed back into later prompts |
+| Memory | Conversation history per project, `/remember` notes that are fed back into later prompts, and a `CATALASE.md` (or `CLAUDE.md`) at the project root that is read at the start of every turn |
 | Git help | Generated commit messages, pull-request descriptions and plain-language diff explanations |
 | Cost and privacy | A cost meter, a session budget cap, and a local-only mode enforced by the backend |
 
@@ -158,20 +158,18 @@ Set the mode and permission level the same way:
 
 ### 3. Run your first agent task
 
-Try a research task — nothing touches your disk, just the agent exercising its browsing / search tools end-to-end:
+Start with a task that only reads, then writes one new file. The agent's tools are `read_file`, `write_file`, `list_directory` and `run_shell_command`; it has no web access of its own.
 
 ```
-You      Find the top 5 trending Discord servers for GTA 6 right now.
-         For each, list member count, last-active signal, and one line on
-         what the community is actually discussing this week. Summarise
-         the keywords dominating GTA 6 Twitter/X chatter in the last 48h.
+You      Read the project and write a one-page overview of what each
+         top-level folder is for, in OVERVIEW.md.
 
 Catalase planning …
-  web_search      "GTA 6 Discord servers trending November 2026"
-  web_search      "GTA 6 trending keywords twitter 48h"
-  read_url        disboard.org/servers/tag/gta6
+  list_directory  .
+  read_file       README.md
+  read_file       package.json
   …
-  write_file      gta6-trend-report.md
+  write_file      OVERVIEW.md
   [Accept]  [Reject]
 
 You      (click Accept)
@@ -210,6 +208,8 @@ All of these are built in — type `/help` in chat to see the live list for your
 | `/config` (also `/settings`) | Open Settings |
 | `/diff` | Open the Source Control diff view |
 | `/help` | Show the above list, including your workspace's custom commands |
+
+**Your own commands.** Put a Markdown file at `.catalase/commands/<name>.md` in your project; `/<name> some text` then sends that file's text to the model, with `$ARGUMENTS` in it replaced by what you typed after the name. `/help` lists them.
 
 ## Set up, in about three minutes
 
@@ -527,7 +527,7 @@ Cursor and Windsurf are not listed. Their subscriptions are tied to their own ed
 
 ### An API key
 
-Settings → **API Keys & Accounts**. Anthropic, OpenAI, Google, Zhipu and OpenRouter are supported, and each can hold several named accounts. **Test** checks the key against the real API before you rely on it.
+Settings → **API Keys & Accounts**. Anthropic, OpenAI, Google, Zhipu, Groq, xAI and OpenRouter are supported, and each can hold several named accounts. **Test** checks the key against the real API before you rely on it.
 
 Keys are encrypted at rest with your operating system's keychain and never written to a config file.
 
@@ -535,7 +535,7 @@ Z.ai Coding Plan keys are served from a different host than pay-as-you-go keys, 
 
 ## Keeping control of spend
 
-- **Cost meter:** always visible, updated after every response.
+- **Cost meter:** always visible, updated after every response, with a per-model breakdown from `/usage`. It prices what the model writes (output tokens), so treat it as a floor on real spend, and Agent mode is not metered yet. Rates are kept in [`packages/ai-backend/data/pricing.json`](packages/ai-backend/data/pricing.json); a weekly job checks them against published prices and opens a pull request for review.
 - **Session cap:** Settings → Budget. You get a warning at 80%; at 100% Catalase switches to a local model.
 - **Local-only mode:** Settings → Privacy. Forces every chat request to a local model. It is enforced by the backend, not only the interface.
 
@@ -554,7 +554,7 @@ Agent mode lets the model read files, write files and run commands in the open p
 | **Don't ask — make changes right away** | Everything runs immediately |
 | **Plan** (mode) | The model proposes a plan; nothing runs until you click **Execute plan** |
 
-You can change the mode while a task is running, and undo any file write with one action.
+You can change the mode while a task is running, and undo any file write with one action. **Rewind** (hover a message, or `/rewind`) puts back every file the agent wrote after that message and trims the conversation to match; it does not reverse shell commands. Put your project's conventions, build and test commands in `CATALASE.md` at the project root and the agent sees them on every turn. MCP servers listed in `.catalase/mcp_servers.json` add their tools to the agent's (see [example 02](examples/02-mcp-setup/)).
 
 ## Examples
 
@@ -602,12 +602,12 @@ Catalase is alpha software. The most important gaps are below; the full list, wi
 | Git is push-only | No pull, fetch, merge, stash or conflict UI. |
 | Create PR needs GitHub and `gh` | GitHub only (via the GitHub CLI). Pre-push checks are tested; PR creation was not run against a live repo. |
 | llama.cpp needs a one-time setup | The installer does not bundle it. Install `llama-cpp-python` and point Settings at that Python (see [Using llama.cpp instead of Ollama](#using-llamacpp-instead-of-ollama)). Chat and Agent mode use it (Agent tool calling is prompt-based, so model quality matters); inline autocomplete still needs Ollama. |
-| Some cloud paths unverified | Paid API-key calls, budget-cap behavior at real spend, subscription CLIs and local-only mode are not verified end to end. |
+| Some cloud paths unverified | Paid API-key calls, budget-cap behavior at real spend, subscription CLIs and local-only mode are not verified end to end. The cost meter counts output tokens only and skips Agent mode, so it can read lower than your bill. |
 | Some actions cannot be cancelled | Ollama pull, CLI install, Test Key and MCP connect. |
 | Approval modes and Undo not verified end to end | Start a session branch before a large task so changes are easy to discard. |
-| MCP is configured by file only | Edit `.catalase/mcp_servers.json`; there is no management screen. Two same-named tools on one server break. |
-| Agent features not present | No multi-agent runs, per-task worktrees, skills, hooks, plugins, headless mode or SDK, or web search tool. |
-| Conversation gaps | Rewind and Fork work on chat turns only, not Agent turns. No permanent delete, context compaction or session export. |
+| MCP is configured by file only | Edit `.catalase/mcp_servers.json`; there is no management screen. Only stdio servers work. Two same-named tools on one server break. |
+| Agent features not present | No multi-agent runs, per-task worktrees, skills, hooks, plugins, headless mode or SDK, or web search tool. The agent has four tools (read, write, list, shell) plus any from your MCP servers. |
+| Conversation gaps | Rewind restores files the agent wrote, not the effects of shell commands. The permission mode is not remembered after a restart. No permanent delete, context compaction or session export. |
 | No automatic backend restart | After a crash, restart Catalase (files and conversations are kept). Status may read Connected after a dropped stream. |
 
 
@@ -639,6 +639,7 @@ On Windows, keep the repository on a path with no spaces. [CONTRIBUTING.md](CONT
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to build, test and contribute.
 - [docs/RELEASING.md](docs/RELEASING.md): how a release is built, tested, gated and published, including the macOS builds and the Playwright end-to-end suite in [`release/e2e`](release/e2e).
 - [release/](release): the release scripts, per-version release notes and the versioning rules.
+- [scripts/pricing/](scripts/pricing): how the cost-meter price table is refreshed, and how to add a model.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [TRADEMARKS.md](TRADEMARKS.md).
 

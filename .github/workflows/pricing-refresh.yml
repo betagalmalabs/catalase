@@ -1,0 +1,101 @@
+name: Pricing refresh
+
+# Keeps packages/ai-backend/data/pricing.json current. That file is what the
+# budget cap is enforced against, so a wrong number silently enforces the wrong
+# limit. The same run also (a) rewrites the price fields the model catalog
+# repeats and (b) lists models that vendors Catalase supports have shipped since
+# the last review (scripts/pricing/watch.json). This job NEVER pushes to the
+# default branch: it opens (or updates) one pull request, and a person compares
+# each changed rate with the provider's own pricing page before merging.
+#
+# One-time repo setting needed for the pull request step: Settings > Actions >
+# General > "Allow GitHub Actions to create and approve pull requests".
+# Pull requests opened with GITHUB_TOKEN do not start other workflows (ci.yml,
+# pii-gate.yml); push an empty commit to the branch, or close and reopen the
+# PR, if a required check must run on it.
+
+on:
+  schedule:
+    # Monday 05:00 UTC, an hour before scheduled-checks.yml's staleness check,
+    # so a fresh pull request exists before anyone is told the table is stale.
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: pricing-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    name: Refresh model prices
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Everything the job may rewrite; it is committed together or not at all.
+      CHANGED_FILES: >-
+        packages/ai-backend/data/pricing.json
+        packages/ai-backend/data/model_catalog_baseline.json
+        scripts/pricing/watch.json
+      BRANCH: automation/pricing-refresh
+      BASE_BRANCH: ${{ github.event.repository.default_branch }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # Credentials stay on (unlike the read-only workflows) because the
+        # branch is pushed below.
+        with:
+          persist-credentials: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.18.0"
+
+      - name: Test the updater
+        run: node --test scripts/pricing/update-pricing.test.mjs scripts/pricing/new-models.test.mjs
+
+      - name: Fetch current rates and rewrite the file
+        id: refresh
+        run: |
+          # Exit codes: 0 ok, 3 written but a human is needed (a model was
+          # missing upstream or a rate was refused), anything else is a hard
+          # failure and nothing was written.
+          set +e
+          node scripts/pricing/update-pricing.mjs --report "$RUNNER_TEMP/pricing-report.md"
+          code=$?
+          set -e
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          [ -f "$RUNNER_TEMP/pricing-report.md" ] && cat "$RUNNER_TEMP/pricing-report.md" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$code" != "0" ] && [ "$code" != "3" ]; then exit "$code"; fi
+
+      - name: Open or update the pull request
+        run: |
+          # shellcheck disable=SC2086 # CHANGED_FILES is a deliberate word list
+          if git diff --quiet -- $CHANGED_FILES; then
+            echo "Nothing changed; no pull request needed."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          # shellcheck disable=SC2086
+          git add -- $CHANGED_FILES
+          git commit -m "chore(pricing): refresh model prices and new-model watch"
+          # The branch belongs to this job and is rebuilt from the default
+          # branch each run, so a plain force push is correct here.
+          git push --force origin "$BRANCH"
+          if [ "$(gh pr list --head "$BRANCH" --state open --json number --jq 'length')" = "0" ]; then
+            gh pr create --base "$BASE_BRANCH" --head "$BRANCH" \
+              --title "chore(pricing): refresh model prices" \
+              --body-file "$RUNNER_TEMP/pricing-report.md"
+          else
+            gh pr edit "$BRANCH" --body-file "$RUNNER_TEMP/pricing-report.md"
+          fi
+
+      - name: Fail the run if a model needs a human
+        if: steps.refresh.outputs.code == '3'
+        run: |
+          echo "::error::At least one active model could not be confirmed (missing upstream, or a rate change over 10x was refused). last_verified was not bumped. See the job summary."
+          exit 1

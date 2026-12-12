@@ -1,0 +1,272 @@
+{
+  "schema_version": 1,
+  "unit": "usd_per_1k_output_tokens",
+  "description": "Per-model prices used by the cost meter and budget cap (packages/ai-backend/cost_tracker.py). output_per_1k is what the meter charges: it counts output tokens only. input_per_1k is recorded for reference and is not metered yet. Refreshed weekly by .github/workflows/pricing-refresh.yml via scripts/pricing/update-pricing.mjs, which opens a pull request; do not hand-edit last_verified.",
+  "last_verified": "2026-12-11",
+  "max_age_days": 90,
+  "models": {
+    "qwen2.5-coder:1.5b": {
+      "output_per_1k": 0,
+      "status": "free",
+      "note": "Local model: no per-token cost."
+    },
+    "qwen2.5-coder:7b": {
+      "output_per_1k": 0,
+      "status": "free",
+      "note": "Local model: no per-token cost."
+    },
+    "llama3.1:8b": {
+      "output_per_1k": 0,
+      "status": "free",
+      "note": "Local model: no per-token cost."
+    },
+    "anthropic/claude-opus-5-5": {
+      "output_per_1k": 0.02,
+      "input_per_1k": 0.004,
+      "status": "active",
+      "litellm_key": "claude-opus-5-5"
+    },
+    "anthropic/claude-opus-5": {
+      "output_per_1k": 0.025,
+      "input_per_1k": 0.005,
+      "status": "active",
+      "litellm_key": "claude-opus-5"
+    },
+    "anthropic/claude-sonnet-5-5": {
+      "output_per_1k": 0.01,
+      "input_per_1k": 0.002,
+      "status": "active",
+      "litellm_key": "claude-sonnet-5-5"
+    },
+    "anthropic/claude-sonnet-5": {
+      "output_per_1k": 0.01,
+      "input_per_1k": 0.002,
+      "status": "active",
+      "litellm_key": "claude-sonnet-5",
+      "note": "The $15/M step-up planned for 2026-09-01 was cancelled; $10/M is standard."
+    },
+    "anthropic/claude-sonnet-4-6": {
+      "output_per_1k": 0.015,
+      "input_per_1k": 0.003,
+      "status": "active",
+      "litellm_key": "claude-sonnet-4-6"
+    },
+    "anthropic/claude-haiku-4-5-20251001": {
+      "output_per_1k": 0.005,
+      "input_per_1k": 0.001,
+      "status": "active",
+      "litellm_key": "claude-haiku-4-5-20251001"
+    },
+    "openai/gpt-6-astra": {
+      "output_per_1k": 0.05,
+      "input_per_1k": 0.01,
+      "status": "active",
+      "litellm_key": "gpt-6-astra",
+      "note": "Short-context rate. Above 272K input tokens the output rate is $75/M; that tier is not modelled."
+    },
+    "openai/gpt-4o": {
+      "output_per_1k": 0.01,
+      "input_per_1k": 0.0025,
+      "status": "active",
+      "litellm_key": "gpt-4o"
+    },
+    "openai/gpt-4o-mini": {
+      "output_per_1k": 0.0006,
+      "input_per_1k": 0.00015,
+      "status": "active",
+      "litellm_key": "gpt-4o-mini"
+    },
+    "gemini/gemini-4-argon": {
+      "output_per_1k": 0.02,
+      "input_per_1k": 0.004,
+      "status": "active",
+      "litellm_key": "gemini/gemini-4-argon",
+      "note": "Deprecated: from 2026-12-15 requests route to gemini-4-carbon at the same rates. The introductory $10/M output rate ended 2026-11-30."
+    },
+    "gemini/gemini-4-carbon": {
+      "output_per_1k": 0.02,
+      "input_per_1k": 0.004,
+      "status": "active",
+      "litellm_key": "gemini/gemini-4-carbon"
+    },
+    "gemini/gemini-2.5-flash": {
+      "output_per_1k": 0.0025,
+      "input_per_1k": 0.0003,
+      "status": "active",
+      "litellm_key": "gemini/gemini-2.5-flash"
+    },
+    "gemini/gemini-2.0-flash": {
+      "output_per_1k": 0.0004,
+      "input_per_1k": 0.0001,
+      "status": "discontinued",
+      "note": "Shut down by Google on 2026-06-01. Kept priced so a stale selection is not metered as free."
+    },
+    "openrouter/auto": {
+      "output_per_1k": 0.003,
+      "status": "estimate",
+      "note": "No published rate: OpenRouter bills each request at the price of whichever model it routes to. $3/M is an estimate and is below the output price of most frontier models. It is also the fallback rate for every unlisted openrouter/<model> id."
+    },
+    "claude-code-cli": {
+      "output_per_1k": 0,
+      "status": "subscription",
+      "note": "Billed by a subscription or flat fee, not per token."
+    },
+    "github-copilot-cli": {
+      "output_per_1k": 0,
+      "status": "subscription",
+      "note": "Billed by a subscription or flat fee, not per token."
+    },
+    "openai-codex-cli": {
+      "output_per_1k": 0,
+      "status": "subscription",
+      "note": "Billed by a subscription or flat fee, not per token."
+    },
+    "gemini-cli": {
+      "output_per_1k": 0,
+      "status": "subscription",
+      "note": "Billed by a subscription or flat fee, not per token."
+    },
+    "qwen-code-cli": {
+      "output_per_1k": 0,
+      "status": "subscription",
+      "note": "Billed by a subscription or flat fee, not per token."
+    },
+    "amazon-q-cli": {
+      "output_per_1k": 0,
+      "status": "subscription",
+      "note": "Billed by a subscription or flat fee, not per token."
+    },
+    "opencode-cli": {
+      "output_per_1k": 0,
+      "status": "subscription",
+      "note": "Billed by a subscription or flat fee, not per token."
+    },
+    "openai/glm-5.3": {
+      "output_per_1k": 0,
+      "status": "subscription",
+      "note": "Flat-fee coding plan, not per token."
+    },
+    "openai/glm-5.3-flash": {
+      "output_per_1k": 0,
+      "status": "subscription",
+      "note": "Flat-fee coding plan, not per token."
+    },
+    "openai/glm-4.6": {
+      "output_per_1k": 0,
+      "status": "subscription",
+      "note": "Flat-fee coding plan, not per token."
+    },
+    "openai/glm-4.5-air": {
+      "output_per_1k": 0,
+      "status": "subscription",
+      "note": "Flat-fee coding plan, not per token."
+    },
+    "anthropic/claude-fable-5-2": {
+      "output_per_1k": 0.04,
+      "input_per_1k": 0.008,
+      "status": "active",
+      "litellm_key": "claude-fable-5-2",
+      "note": "Paid add-on in Catalase (needs the anthropic-fable-credits entitlement)."
+    },
+    "anthropic/claude-fable-5-1": {
+      "output_per_1k": 0.05,
+      "input_per_1k": 0.01,
+      "status": "active",
+      "litellm_key": "claude-fable-5-1",
+      "note": "Paid add-on in Catalase (needs the anthropic-fable-credits entitlement). Legacy."
+    },
+    "anthropic/claude-haiku-5-5": {
+      "output_per_1k": 0.0005,
+      "input_per_1k": 0.0001,
+      "status": "active",
+      "litellm_key": "claude-haiku-5-5",
+      "note": "Prompts over 100K tokens are billed at $2.50/M output for the whole request; that tier is not modelled."
+    },
+    "anthropic/claude-opus-4-7": {
+      "output_per_1k": 0.025,
+      "input_per_1k": 0.005,
+      "status": "active",
+      "litellm_key": "claude-opus-4-7"
+    },
+    "openai/gpt-6-1-sol": {
+      "output_per_1k": 0.01,
+      "input_per_1k": 0.002,
+      "status": "active",
+      "litellm_key": "gpt-6.1-sol",
+      "note": "Above 272K input tokens the output rate is $15/M; that tier is not modelled. NB: OpenAI's own id is gpt-6.1-sol (dot), the catalog id uses a dash."
+    },
+    "openai/gpt-6-luna": {
+      "output_per_1k": 0.0005,
+      "input_per_1k": 0.0001,
+      "status": "active",
+      "litellm_key": "gpt-6-luna",
+      "note": "Above 272K input tokens the output rate is $0.75/M; that tier is not modelled."
+    },
+    "openai/gpt-5-5": {
+      "output_per_1k": 0.03,
+      "input_per_1k": 0.005,
+      "status": "active",
+      "litellm_key": "gpt-5.5",
+      "note": "Above 272K input tokens the output rate is $45/M; that tier is not modelled. NB: OpenAI's own id is gpt-5.5 (dot), the catalog id uses a dash."
+    },
+    "openai/o3": {
+      "output_per_1k": 0.008,
+      "input_per_1k": 0.002,
+      "status": "active",
+      "litellm_key": "o3"
+    },
+    "openai/o4-mini": {
+      "output_per_1k": 0.0044,
+      "input_per_1k": 0.0011,
+      "status": "discontinued",
+      "note": "No longer listed on OpenAI's pricing page (checked 2026-12-10); LiteLLM lists a 2026-10-23 deprecation date. Rate is the last known one, kept so a stale selection is not metered as free."
+    },
+    "openai/o1": {
+      "output_per_1k": 0.06,
+      "input_per_1k": 0.015,
+      "status": "discontinued",
+      "note": "No longer listed on OpenAI's pricing page (checked 2026-12-10); LiteLLM lists a 2026-10-23 deprecation date. Rate is the last known one, kept so a stale selection is not metered as free."
+    },
+    "openai/o3-mini": {
+      "output_per_1k": 0.0044,
+      "input_per_1k": 0.0011,
+      "status": "discontinued",
+      "note": "No longer listed on OpenAI's pricing page (checked 2026-12-10); LiteLLM lists a 2026-10-23 deprecation date. Rate is the last known one, kept so a stale selection is not metered as free."
+    },
+    "gemini/gemini-3.8-flash": {
+      "output_per_1k": 0.00375,
+      "input_per_1k": 0.00075,
+      "status": "active",
+      "litellm_key": "gemini/gemini-3.8-flash",
+      "note": "Introductory rate through 2026-12-31. From 2027-01-01 Google's standard rate is $7.50/M output ($1.50/M input), so this will under-meter by half until the next refresh."
+    },
+    "gemini/gemini-2.5-pro": {
+      "output_per_1k": 0.01,
+      "input_per_1k": 0.00125,
+      "status": "active",
+      "litellm_key": "gemini/gemini-2.5-pro",
+      "note": "Prompts over 200K tokens are billed at $15/M output; that tier is not modelled."
+    },
+    "zhipu/glm-5-2": {
+      "output_per_1k": 0.0044,
+      "input_per_1k": 0.0014,
+      "status": "active",
+      "litellm_key": "zai/glm-5.2",
+      "note": "Pay-as-you-go list price (Z.ai). The default Zhipu host in Catalase is the flat-fee coding endpoint, so for a coding-plan key this over-meters, which only makes the cap bite earlier."
+    },
+    "zhipu/glm-5-1": {
+      "output_per_1k": 0.0044,
+      "input_per_1k": 0.0014,
+      "status": "active",
+      "litellm_key": "zai/glm-5.1",
+      "note": "Pay-as-you-go list price (Z.ai). The default Zhipu host in Catalase is the flat-fee coding endpoint, so for a coding-plan key this over-meters, which only makes the cap bite earlier."
+    },
+    "zhipu/glm-5": {
+      "output_per_1k": 0.0032,
+      "input_per_1k": 0.001,
+      "status": "active",
+      "litellm_key": "zai/glm-5",
+      "note": "Pay-as-you-go list price (Z.ai). The default Zhipu host in Catalase is the flat-fee coding endpoint, so for a coding-plan key this over-meters, which only makes the cap bite earlier."
+    }
+  }
+}

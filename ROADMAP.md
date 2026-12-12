@@ -1,19 +1,19 @@
 # Catalase Roadmap
 
-Last updated 2026-11-15.
+Last updated 2026-12-12.
 
 Catalase is a local-first AI code editor: models run on the user's machine by default, and a cloud model is used only when the user chooses one. This roadmap says what has shipped, what is being built now, what comes next, and what is still being evaluated. Open work is written as checkboxes so it can be picked up directly.
 
-The harness design, research and step ledger are in `docs/harness-build-plan.md` on branch `harness`. Test ids such as UT-01, IT-05, E2E-03, PT-01 and UX-06 come from the original product specification. The current version is 0.0.6-alpha.2.
+The harness design, research and step ledger are in `docs/harness-build-plan.md` on branch `harness` of the separate build repository; they are not in this repository. Test ids such as UT-01, IT-05, E2E-03, PT-01 and UX-06 come from the original product specification. The current version is 1.0.0-alpha.8 (2026-12-07). On 2026-12-12 each item below was checked against the code, the tests and the release workflows; where something is only partly built, the text says which part.
 
 ## At a glance
 
 | Stage | Status |
 |---|---|
 | Editor, chat, agent mode, local and cloud models, memory, cost control | Shipped (section 1) |
-| Harness | First slice built and tested at the backend on branch `harness`, not merged to `master` (section 2) |
-| MVP launch | Shipped unsigned on Windows and Linux. Open: signing, macOS, complete test suites, public launch (section 3) |
-| MVP+ | Partly shipped. The rest is section 4 |
+| Harness | First slice built and tested at the backend on branch `harness` (2026-11-13). Not in `main` and in no release: the branch has diverged and has to be ported first (section 2) |
+| MVP launch | Alpha installers for Windows and Linux ship through a gated, digest-verified release flow, unsigned. macOS `.dmg` builds exist but are opt-in. Open: signing, complete test suites, public launch (section 3) |
+| MVP+ | Partly shipped: MCP client, GLM and OpenRouter, rules-based router, rewind. The rest is section 4 |
 | Rust backend and an embedded router | Under evaluation, no code (section 5) |
 
 ## 1. Shipped
@@ -24,44 +24,52 @@ Catalase is a lightweight Electron + Monaco shell built from scratch (`apps/desk
 
 | Area | What is built | Known limits |
 |---|---|---|
-| Code editor | Monaco with multi-tab buffers, open/save, diff viewer, LSP diagnostics and hover | LSP covers Python (pyright) only; other language servers follow the same pattern and are not yet added |
+| Code editor | Monaco with multi-tab buffers, open/save, diff viewer, LSP diagnostics and hover | LSP covers Python (pyright) only; the language-server table in `lspClient.js` has one entry, and other servers follow the same pattern |
 | Terminal | Integrated terminal (`node-pty` + xterm.js) with interactive-prompt detection | |
-| Files and git | Lazy file tree with git status markers; stage, commit, diff and branch panel; native menu bar; unsaved-changes guard | |
-| Repo map | Tree-sitter index of files, symbols and imports in SQLite, built on folder open and refreshed on save; ranked symbol search | Python, JS and TS only, of a 25-language target. Search is substring over symbols, not semantic. Stops at 10,000 files |
-| Settings | Accounts and keys, editor, privacy, budget, history, model routing, local models, coding plans | Keybindings are view-only |
+| Files and git | Lazy file tree with git status markers; stage, commit, diff and branch panel; pull-request creation through the GitHub CLI; native menu bar; unsaved-changes guard | No pull, fetch, merge, stash or conflict UI. Pull-request creation needs `gh` and was not run against a live repo |
+| Repo map | Tree-sitter index of files, symbols and imports in SQLite, built on folder open and refreshed on save; ranked symbol search and a fuzzy file finder | Python, JS and TS only (including JSX and TSX), of a 25-language target. Search is substring over symbols, not semantic. Stops at 10,000 files |
+| Layout | Draggable splitters with saved sizes; drag-to-reorder of the three top-level panels; three view modes (editor-first, chat-first, zen) remembered per workspace | The chat panel cannot be promoted to an editor tab (see 4.4) |
+| Settings | Accounts and keys, editor, privacy, budget, history, model routing, local models, local inference backend, coding plans | Keybindings are view-only |
+| First run and start-up | Onboarding, an Ollama status banner (Download, Start, Re-check), a download preflight for disk and RAM, tiered backend warm-up with `/startup/status`, a backend health watchdog and a clean quit | |
 
 ### AI features
 
 | Area | What is built | Known limits |
 |---|---|---|
-| Chat | Streaming chat with clickable `file.ext:NNN` references, task modes, image attachment, side questions (`/btw`), `@` file mentions, `Alt+K` code references | Image attachment does not reach agent mode |
-| Inline suggestions | Ghost-text completion against a local model (default `qwen2.5-coder:1.5b`) | Local-only by construction. The 200 ms target is not met on CPU-only hardware (see 3.1) |
-| Agent mode | Tool calling (read, write, list, shell) confined to the workspace, with a Chat / Agent / Plan mode selector and three permission levels (Ask before every change, Ask only for risky changes, Don't ask). Per-action undo for file writes | Plan text cannot be edited before execution. Undo covers single writes, not a whole turn |
-| Models | Model selector grouped by cloud, subscription and local; per-task model overrides; fallback across providers on rate limits and outages | |
-| Routing | Rules-based classifier (REALTIME / STANDARD / ADVANCED / EXPERT) used when the model is set to Auto | Rules only, no ML. An explicit model pick always wins |
-| Providers | API keys for Anthropic, OpenAI, Google, Zhipu and OpenRouter, stored in the OS keychain. Subscription CLIs (Claude Code, Copilot, Codex, Gemini, Qwen, Amazon Q, opencode) driven as subprocesses | Catalase never reads or stores subscription credentials |
-| Local models | Ollama detection, in-app model pull, and a Marketplace catalog with per-machine hardware-fit labels | A llama.cpp layer-by-layer backend exists but has not been run end to end |
+| Chat | Streaming chat with clickable `file.ext:NNN` references, task modes, image attachments in Chat, Agent and Plan modes (cloud vision models and Claude Code; 1.0.0-alpha.7), side questions (`/btw`), `@` file mentions and `Alt+K` code references. Slash commands: `/model`, `/effort`, `/remember`, `/clear`, `/resume`, `/fork`, `/rewind`, `/usage`, `/mcp`, `/config`, `/diff`, `/help`, plus custom commands from `.catalase/commands/*.md` | `/help` lists the commands; there is no pop-up menu while typing `/` |
+| Inline suggestions | Ghost-text completion against a local model (default `qwen2.5-coder:1.5b`) | Local-only by construction, and Ollama-only. The 200 ms target is not met on CPU-only hardware (see 3.1) |
+| Agent mode | Tool calling (read, write, list, shell) confined to the workspace, with a Chat / Agent / Plan mode selector and three permission levels (Ask before every change, Ask only for risky changes, Don't ask). Per-action undo for file writes. Rewind reverts every file write made after a chosen turn, Agent turns included, and Fork branches a conversation from a turn. `CATALASE.md` or `CLAUDE.md` in the project root is read into every turn. Tools from configured MCP servers join the tool list | Plan text cannot be edited before execution. Shell commands cannot be undone or rewound. The permission mode is not saved across restarts. Agent mode is not cost-metered (see H11) |
+| Models | One selector grouped by cloud API key, subscription and local. The cloud catalog (30 models) is bundled and refreshed from `catalase.dev` with a 24-hour cache; live model lists for Zhipu, Z.ai Coding Plan, Groq and xAI; the whole OpenRouter catalog (300+ models, searchable); add-by-id for OpenRouter, Anthropic, OpenAI, Google and Z.ai. Per-task model overrides, and fallback across providers on rate limits and outages | |
+| Routing | Rules-based classifier (REALTIME / STANDARD / ADVANCED / EXPERT) and a router that honours privacy mode, a budget downgrade and forced EXPERT for security tasks, used when the model is set to Auto | Rules only, no ML. An explicit model pick always wins. The ADVANCED and EXPERT tiers name models that are not in the catalog (see 3.8) |
+| Providers | API keys for Anthropic, OpenAI, Google, Zhipu, Groq, xAI and OpenRouter, with several named accounts per provider, stored in the OS keychain. Subscription CLIs (Claude Code, Copilot, Codex, Gemini, Qwen, Amazon Q, opencode) driven as subprocesses | Catalase never reads or stores subscription credentials. No Bedrock provider |
+| Local models | Ollama detection, a first-run wizard and in-app model pull; llama.cpp as a second engine (Auto, Ollama or llama.cpp) that reads GGUF files from the Hugging Face, llama.cpp and Ollama caches, with `hf.co/...` models treated as local; a request scheduler that caps simultaneous requests to Ollama and queues the rest | llama.cpp needs a one-time `llama-cpp-python` setup, and its Agent tool calling is prompt-based, so model quality matters |
+| Marketplace | Catalog of open models, each labelled by whether it fits this machine's RAM and VRAM now, with one-click install, custom entries, and hide/unhide | Models only; community agents are 4.15 |
 | Memory | Per-workspace conversation history with a resume banner; typed `/remember` records injected by keyword relevance; export in a `CLAUDE.md`-compatible format | Relevance is keyword overlap, not embeddings |
 | Visual Context Memory | Workspace snapshots (PNG, JSON, TXT) with a dismissible restore banner | Experimental |
-| Cost control | Always-visible cost meter, server-enforced session cap that switches to a local model, one warning at 80% | Agent mode is not metered (see H11) |
+| MCP | Stdio servers listed in `.catalase/mcp_servers.json` connect on Agent turns and their tools join the agent's; `/mcp` and `GET /mcp/status` show what is connected | File-configured only: no management screen, no bundled servers, no remote (SSE) servers. Two same-named tools on one server break |
+| Cost control | Always-visible cost meter with a per-model breakdown (`/usage`), and a server-enforced session cap that warns at 80% and switches to a local model at 100%. Rates live in `packages/ai-backend/data/pricing.json`, loaded at start-up and bundled into the backend; a test fails if any cloud model in the catalog has no rate. A weekly workflow (`pricing-refresh.yml`) checks the rates against LiteLLM's price list, refuses any single change over 10x, lists new models from the major providers and opens a pull request. A scheduled check opens an issue when the file is over 90 days old | Only output tokens are priced, so the meter understates spend. Agent mode is not metered (H11). A model with no rate meters at $0.00, except unlisted OpenRouter models, which use the `openrouter/auto` estimate. Zhipu is priced at pay-as-you-go list rates, so Coding Plan keys read high. Subscription CLIs show $0.00 by design |
 | Privacy | Local-only mode enforced on the server and verified for zero network calls | |
 | Git assistance | AI commit messages, PR descriptions and diff explanations | |
-| Activity dashboard | Live panel of what the AI backend is doing | View-only, not persisted |
+| Activity dashboard | Live panel of what the AI backend is doing, and an Agent Office status view of what the agent is doing | View-only, not persisted |
 
 ### Distribution
 
-- Unsigned installers for Windows (`.exe`) and Linux (`.AppImage`, `.deb`), with the backend bundled so no Python is needed.
-- A VS Code extension (`apps/vscode-extension`) that connects to the same backend, packaged for sideloading.
-- CI on every push (lint, backend tests, extension build, renderer build with a smoke test, secret scan) and a release workflow that builds installers on tag.
+- Installers with the backend bundled (no Python needed): Windows setup and portable `.exe`, Linux `.AppImage`, `.deb` and `.rpm`. All are unsigned. The Windows installer and the AppImage update themselves; the `.deb` and `.rpm` do not. Release channels and strict version rules are in `release/VERSIONING.md`.
+- macOS `.dmg` for Apple silicon and Intel: build scripts and workflow jobs exist and are opt-in (see 3.4). They are unsigned, not notarized and do not update themselves.
+- A gated download flow: tagged builds are staged in a private bucket with a SHA-256 digest, and the gate service publishes to the download bucket only after the digests match. Alpha releases publish at once; stable releases wait for a reviewer. Each platform publishes on its own, so one failed build does not hold back the others.
+- A VS Code extension (`apps/vscode-extension`, version 0.0.1) that connects to the same backend, packaged for sideloading.
+- CI on every push (lint, backend tests, extension build, renderer build with a smoke test, secret scan, a PII gate), a Playwright suite and an Electron smoke test against the built Windows installer, weekly scheduled checks, and release workflows with every action pinned to a commit.
 - Headless Electron and Playwright test harnesses for the desktop app.
 
 ## 2. Now: the harness
 
 Until this work, Catalase sent the model the user's message with no system prompt, and the same text whatever the model. The harness is the layer between what the user types and what the model receives.
 
-**Status:** steps H01 to H07 are built and tested at the backend, committed on branch `harness` (9e2bd2d, 2026-11-13) and not merged to `master`. No real model has run through it, and its Settings section has never been opened in the running app. The design, research and evidence are in `docs/harness-build-plan.md` on that branch.
+**Status:** steps H01 to H07 are built and tested at the backend, committed on branch `harness` (9e2bd2d, 2026-11-13) of the separate build repository, and not merged. The branch has diverged from `master`: on 2026-12-12 it held 105 commits that `master` lacks, and `master` held 157 that it lacks. This repository's `main` has none of the harness (no `packages/ai-backend/harness`, no `delegate_task` tool, no Settings > Harness), and no release includes it. No real model has run through it, and its Settings section has never been opened in the running app. The design, research and evidence are in `docs/harness-build-plan.md` on that branch.
 
 ### 2.1 What it does
+
+Sections 2.1 to 2.5 describe the branch as built, not what ships today.
 
 1. **A system prompt written for the model's family.** The same guidance laid out for Claude, GPT, Gemini, GLM or local models, and cut to about 170 tokens for small local ones (about 670 for Claude in Agent mode).
 2. **A turn brief.** The harness works out what kind of task a message is and puts a few lines of guidance ahead of it. The user's message is sent and stored exactly as typed.
@@ -98,7 +106,7 @@ A local main model never delegates to a cloud model. A sub-agent on another prov
 
 ### 2.5 Verified, and not
 
-Verified on 2026-11-13: the gate passes with 754 tests passing, 109 of them new; the same 10 tests fail as before the change (their fakes lack a `cli_profile_home` argument, unrelated to the harness).
+Verified on 2026-11-13, on the branch: the gate passes with 754 tests passing, 109 of them new; the same 10 tests fail as before the change (their fakes lack a `cli_profile_home` argument, unrelated to the harness). `main` now has 885 backend tests, and none of them exercise the harness.
 
 Not verified: any real model through the harness; the Settings section in the running app; the decision tier against a real Ollama decision model. The tests that predate the harness run with it switched off, because they assert the exact prompts sent. The 48-case routing set was written alongside the rules, so it shows consistency, not accuracy on real prompts.
 
@@ -108,6 +116,7 @@ Done: **H01** package and config, **H02** rule-based intent router and eval set,
 
 Open, in ledger order. `[needs-user]` steps need the running app, real hardware or a decision.
 
+- [ ] **H00** Port the harness onto current `main`. The two histories have diverged (see Status). Expect conflicts in the chat and agent handlers in `main.py`, which both sides changed, and re-run the gate afterwards. Every other step depends on this one.
 - [ ] **H08** `[needs-user]` Open Settings > Harness in the running app; check the three switches and six provider rows save and survive a restart; add a sweep script in the style of the others.
 - [ ] **H09** `[needs-user]` Time the decision tier on real hardware (`tev1:0.8b` and `tev1`): p50/p95 latency and agreement with the eval labels, warm and cold, on CPU and GPU. Set `budget_ms` and the default model from the numbers, or turn the tier off by default if it does not earn its place.
 - [ ] **H10** Grow the routing set to at least 200 prompts from real sessions (with consent), including non-English ones, held out from rule-writing.
@@ -130,7 +139,7 @@ Each step is done only when `python -m harness.gate` passes: lint clean on the h
 
 ### 2.7 Decisions still open
 
-1. **On or off by default.** It is on. Nothing real has been run through it, so shipping it off until H20 is an option.
+1. **On or off by default.** It is on in the branch. Nothing real has been run through it, so shipping it off until H20 is an option.
 2. **Sub-agent defaults.** The table above is a starting point taken from the catalog's prices.
 3. **How embedded the router should be.** Rules plus an optional Ollama model (now), or a fine-tuned encoder inside the installer (H21).
 4. **Whether to offer hosted Jev at all,** given the local-first positioning (H18).
@@ -146,11 +155,13 @@ Each step is done only when `python -m harness.gate` passes: lint clean on the h
 
 ### 3.2 Complete spec-id test suites
 
-- [ ] Unit tests: UT-01 through UT-12 tracked to completion (pytest for the backend, vitest for renderer-only logic).
-- [ ] Integration tests: IT-01 through IT-08.
-- [ ] E2E tests (Playwright): E2E-01 through E2E-08 as a complete, id-tracked suite, all passing. The tooling exists.
-- [ ] Performance tests (k6, Playwright timing, pytest timers): PT-01 through PT-10 all passing. Gates the launch.
-- [ ] UX/acceptance tests: UX-01 through UX-10 all passing. Gates the launch.
+On 2026-12-12 the tests in `packages/ai-backend/tests`, `apps/desktop/scripts` and `release/e2e` were scanned for the spec ids. An id that appears means a test is tied to it, not that the whole spec case is covered. The backend suite has 885 tests.
+
+- [ ] Unit tests UT-01 to UT-12 (pytest for the backend, vitest for renderer-only logic). Tied to a test: UT-01 to UT-10 and UT-12. Missing: UT-11.
+- [ ] Integration tests IT-01 to IT-08. Tied: IT-01, 02, 04, 05, 07. Missing: IT-03, 06, 08.
+- [ ] E2E tests (Playwright) E2E-01 to E2E-08 as a complete, id-tracked suite, all passing. The suite in `release/e2e` runs against the built Windows installer in CI. Tied: E2E-01, 02, 04, 05, 07. Missing: E2E-03, 06, 08.
+- [ ] Performance tests (k6, Playwright timing, pytest timers) PT-01 to PT-10 all passing. Gates the launch. Tied: PT-01, 04, 09, 10. Missing: PT-02, 03, 05, 06, 07, 08.
+- [ ] UX/acceptance tests UX-01 to UX-10 all passing. Gates the launch. Tied: UX-06, 07, 09. Missing: UX-01 to 05, 08, 10.
 
 ### 3.3 Checks that are manual by nature
 
@@ -161,24 +172,42 @@ Each step is done only when `python -m harness.gate` passes: lint clean on the h
 ### 3.4 Signing and macOS
 
 - [ ] Real code-signing certificates (Windows about $200–400/yr) and Apple notarization ($99/yr Apple Developer account). Explicitly out of scope so far: no budget or account. Unsigned installers show an "unknown publisher" (Windows SmartScreen) or unverified-source (Linux) warning; this is expected and disclosed, not a bug.
-- [ ] macOS `.dmg`: needs a macOS machine or a macOS CI runner. Deferred by explicit decision until the desktop MVP is otherwise feature-complete and tested.
+- [x] macOS `.dmg` build: scripts and workflow jobs for Apple silicon and Intel, each built on a matching runner (`macos-15` and `macos-15-intel`), published per architecture so one failed build does not hold back the other, switched on with `CATALASE_BUILD_MAC`, plus a script that renders a Homebrew cask.
+- [ ] Prove the Apple silicon build on a hosted runner (it has failed there with an "Internal server error" capacity error, while the Intel build passed), or register a self-hosted Apple silicon runner through `CATALASE_MAC_RUNNER_ARM64`.
+- [ ] macOS notarization and self-update. The `.dmg` files are unsigned and do not update themselves.
 - [ ] Signing in `release.yml`: absent (no certificate or account). Add the signing steps there once certificates exist, rather than working around the warning.
 
 ### 3.5 Packaging and CI
 
-- [ ] `release.yml`: sign and publish on tag, once signing exists (3.4).
-- [ ] Remove or repurpose `upstream-sync.yml`, which was scaffolded for the abandoned vscode fork.
-- [ ] Electron app size check: baseline the from-scratch shell's size (it should be far smaller than a vscode-fork baseline; track this as a concrete advantage of the pivot), use electron-builder compression, ship Ollama separately, not bundled. A Risk Register item.
+- [x] A gated release flow: `release.yml` builds on tag and stages each build with its SHA-256 digest, and `publish-release.yml` and the gate service publish only after the digests match.
+- [ ] `release.yml`: sign on tag, once signing exists (3.4).
+- [x] `upstream-sync.yml`, scaffolded for the abandoned vscode fork, is gone from `.github/workflows`.
+- [x] CI hardening: actions pinned to commit SHAs, a PII gate (`pii-gate.yml` and a pre-commit hook) and weekly scheduled checks.
+- [ ] Electron app size check: baseline the from-scratch shell's size (it should be far smaller than a vscode-fork baseline; track this as a concrete advantage of the pivot), use electron-builder compression, ship Ollama separately, not bundled. A Risk Register item. `compression: 'maximum'` is set and Ollama is not bundled; no size baseline is recorded.
 
 ### 3.6 Documentation
 
 - [ ] `CONTRIBUTING.md`: finish the repo layout and isolation rule.
-- [ ] `docs.catalase.dev`: setup guide, model-routing explainer, privacy-mode guide, humanizer ethics/ToS page.
+- [ ] `docs.catalase.dev`: setup guide, model-routing explainer, privacy-mode guide, humanizer ethics/ToS page. The user guide and a known-limits page are already on `catalase.dev`, and Help > Documentation opens them.
 - [ ] Inline attribution note wherever `voideditor/void` reference code directly informed an implementation, with a licence and attribution check before any verbatim reuse.
 
 ### 3.7 Launch
 
 - [ ] Public launch prep: GitHub release, Product Hunt, Hacker News post.
+
+### 3.8 Catalog and pricing upkeep
+
+Found while moving prices into `pricing.json` on 2026-12-12. None of these blocks a release.
+
+- [ ] Allow GitHub Actions to create pull requests in the repository settings, then run **Pricing refresh** once. Without the setting the weekly job cannot open its pull request.
+- [ ] Remove `openai/o1`, `openai/o3-mini` and `openai/o4-mini` from the catalog and from `pricing.json`: they are no longer on OpenAI's pricing page.
+- [ ] Check three catalog ids that use dashes where the provider uses dots (`openai/gpt-6-1-sol`, `openai/gpt-5-5`, `zhipu/glm-5-2`) against the live APIs.
+- [ ] `gemini-2.0-flash` shut down on 2026-06-01 but is still first in `CHEAP_CLOUD_FALLBACKS` in `modelSelector.js`. Replace it.
+- [ ] Auto routing (`router.py`) maps ADVANCED and EXPERT to `claude-sonnet-4` and `claude-opus-4`: ids with no provider prefix and no entry in `pricing.json`, so an Auto turn on those tiers meters at $0.00 and may not resolve. Point them at ids from the catalog.
+- [ ] Gemini 3.8 Flash has an introductory rate that ends on 2026-12-31 (output $7.50 per 1M tokens from 2027-01-01). Update `pricing.json` by then; check that the weekly job picks it up.
+- [ ] Add `gemini/gemini-4-carbon` to the catalog: it is priced in `pricing.json` but not listed.
+- [ ] Move `CONTEXT_WINDOW_TOKENS` out of `cost_tracker.py` into `pricing.json`; it lacks the newer models.
+- [ ] Refresh the hosted catalog on `catalase.dev`, whose price fields are the old ones. The bundled copy wins on an id clash, so nothing reads them today.
 
 ## 4. Later: MVP+
 
@@ -211,30 +240,34 @@ Borrowed from Devin Desktop's "Spaces": related chat sessions, PRs and project c
 Provider-agnostic by construction: UI and orchestration logic, not tied to any one model.
 
 - [ ] **Plan editing:** comment inline on plan text and edit before execute. The plan tab is read-only today; Execute re-runs the proposed plan verbatim.
-- [ ] **Permission-mode persistence:** keep the selected mode across app restarts, and test that it is visibly indicated at all times.
-- [ ] **Extended/visible reasoning:** show the model's reasoning in the chat. A thinking toggle and effort level already exist for the Claude Sonnet/Opus 5 family; confirm what remains.
-- [ ] **Inline diff review:** side-by-side or inline diff for every agent-proposed file change, with per-hunk Accept/Reject, not just whole-file.
-- [ ] **Panel docking/layout:** let the chat sidebar dock right (the current default), left, or be promoted to a full editor tab. A real layout-persistence feature, not just CSS.
-- [ ] **Project context file** (`CATALASE.md`, project root): freeform Markdown for tech stack, build/test commands and conventions, injected into every prompt's system context, and one more source the Memory Protocol reads from. The backend already loads `CATALASE.md` or `CLAUDE.md` and prepends it to each turn; confirm what remains (see H14).
+- [ ] **Permission-mode persistence:** keep the selected mode across app restarts, and test that it is visibly indicated at all times. The chat panel saves its session id, input height and some banner flags, but not the mode.
+- [ ] **Extended/visible reasoning:** show the model's reasoning in the chat. A Think toggle and `/effort` levels exist for the models that accept them; what remains is showing the reasoning itself.
+- [ ] **Inline diff review:** side-by-side or inline diff for every agent-proposed file change, with per-hunk Accept/Reject. Whole-file Accept and Reject exist; there is deliberately no per-hunk accept for a write today.
+- [ ] **Panel docking/layout:** drag-to-reorder of the three top-level panels, saved splitter sizes and three view modes are shipped. Still open: promote the chat panel to a full editor tab.
+- [x] **Project context file** (`CATALASE.md` or `CLAUDE.md`, project root): read and prepended to every turn.
+- [ ] Move project instructions out of the user message into their own system block (see H14).
 - [ ] Test that every item above works identically across at least 2 different backends (for example a local Ollama model and a cloud Claude/GPT/GLM model): the acceptance bar for "provider-agnostic".
-- [ ] **Skills / slash-command menu in chat input:** deferred. There is no skills or slash-command registry to hook a menu into yet; building one is a separate, larger task.
-- [ ] **Extend image attachment to agent mode:** the tool-calling loop's `messages` construction needs to carry structured content, not a plain string, for the first user turn.
+- [ ] **Skills and a slash-command menu in the chat input.** Custom commands in `.catalase/commands/*.md` and `/help` exist. A pop-up menu while typing `/`, and skills, do not.
+- [x] **Image attachment in agent mode:** shipped in 1.0.0-alpha.7 for Agent and Plan modes (cloud vision models and Claude Code).
 
 ### 4.5 Smart Diff and Patch Review
 
 - [ ] Rich diff UI: affected lines highlighted, impact summary, test-coverage delta, one-click Accept/Reject/Edit.
-- [ ] UX-06 full scope: group every write from one agent turn or plan execution into a single undo action, and `run_shell_command` reversibility (for example a compensating command where one exists).
+- [x] Rewind reverts every file write made after a chosen turn, which covers undoing a whole agent turn's writes (`/rewind`, tested in `test_sessions_and_checkpoints.py`).
+- [ ] UX-06 full scope: one undo action per agent turn or plan execution in the transcript itself, and `run_shell_command` reversibility (for example a compensating command where one exists).
 
 Competitive research (2026-08-27) found the same "diff review before merge" gate as a core primitive in Devin Desktop: no scope change, only confidence that this is worth building as planned.
 
 ### 4.6 AirLLM local 70B inference
 
-Caveat: 20–30 seconds per token. Background and batch tasks only. Requires an NVMe SSD, not an HDD; CPU-only means minutes per token. Never market as "fast". The 70B, asyncio-queue scope below is unstarted.
+Caveat: 20–30 seconds per token. Background and batch tasks only. Requires an NVMe SSD, not an HDD; CPU-only means minutes per token. Never market as "fast". Layer-by-layer 70B inference is unstarted. Two smaller pieces exist: `airllm_queue.py` (a FIFO task queue with the eligibility filter, covered by UT-09, not connected to any route or screen) and `airllm_scheduler.py` (shipped: it caps simultaneous requests to Ollama and queues the rest, visible at `GET /ollama/scheduler-stats`).
 
-- [ ] `airllm_queue.py`: asyncio background task queue, layer-by-layer 70B inference (4 GB VRAM peak).
-- [ ] Task eligibility filter. Suitable: batch codegen, large refactors, overnight scans, doc generation, code translation. Not suitable: autocomplete, interactive chat, debugging, inline suggestions.
+- [ ] Layer-by-layer 70B inference behind the queue (4 GB VRAM peak).
+- [x] `airllm_queue.py`: asyncio task queue.
+- [x] Task eligibility filter. Suitable: batch codegen, large refactors, overnight scans, doc generation, code translation. Not suitable: autocomplete, interactive chat, debugging, inline suggestions.
+- [ ] Connect the queue to a backend route and a UI entry point.
 - [ ] Progress streaming to the IDE status bar ("AirLLM: Task 1/3 (34%)"), with the editor staying responsive.
-- [ ] Test UT-09: 3 tasks execute FIFO with at least 3 progress events per task.
+- [x] Test UT-09: FIFO execution order (`test_airllm_queue.py`). The "at least 3 progress events per task" part needs progress streaming first.
 - [ ] Test IT-03: the editor stays under 16 ms frame time while the queue runs.
 - [ ] Test PT-06: an AirLLM background task causes no foreground lag.
 
@@ -242,7 +275,7 @@ Caveat: 20–30 seconds per token. Background and batch tasks only. Requires an 
 
 - [ ] Replace the rules-based classifier with a fine-tuned 1B model (Qwen2.5 1.5B) predicting REALTIME / STANDARD / ADVANCED / EXPERT.
 - [ ] Feature inputs: context_length, cross_file_refs, language_complexity, task_type, budget_remaining, privacy_mode.
-- [ ] Override conditions: privacy_mode=strict → always local; budget_exceeded → downgrade one tier; security_task=true → force EXPERT; user_override=manual → honour the pick.
+- [x] Override conditions in the v1 rules router: privacy mode strict → local; budget exceeded → downgrade; security task → force EXPERT; an explicit model pick wins. The ML router has to keep them.
 - [ ] Test UT-03 revisited with the ML classifier; add regression tests comparing v1 rules against the v2 model on the same task set.
 
 ### 4.8 Parallel Agent Execution
@@ -256,8 +289,12 @@ Caveat: 20–30 seconds per token. Background and batch tasks only. Requires an 
 
 ### 4.9 MCP server support
 
-- [ ] Built-in MCP manager UI: add, remove and configure from Settings.
+A stdio MCP client is shipped (`mcp_client.py`, tested in `test_mcp_client.py`): servers are listed in `.catalase/mcp_servers.json`, connect on Agent turns, and their tools join the agent's. `/mcp` shows their status, and examples 02 and 12 walk through it.
+
+- [ ] Built-in MCP manager UI: add, remove and configure from Settings. Today it is file-only.
 - [ ] Ship pre-configured servers: filesystem, git, web-fetch, shell.
+- [ ] Remote (SSE) servers. Only stdio is supported.
+- [ ] Fix two same-named tools on one server colliding.
 - [ ] Risk Register item: the MCP ecosystem is fragmented. Scope to these 5 bundled servers; the community adds more.
 
 ### 4.10 CI/CD Pipeline Agent
@@ -276,20 +313,27 @@ Caveat: 20–30 seconds per token. Background and batch tasks only. Requires an 
 
 The AI backend's WebSocket API is editor-agnostic by design, so these are thin client plugins.
 
-- [ ] `catalase.nvim`: a Neovim plugin connecting to the same ai-backend WebSocket API.
+- [ ] `catalase.nvim`: a Neovim plugin connecting to the same ai-backend WebSocket API. Not started; `apps/` holds only `desktop` and `vscode-extension`.
+- [ ] Publish the VS Code extension to the Marketplace. Version 0.0.1 is sideload-only today.
 
 ### 4.13 GLM-4 and OpenRouter
 
-- [ ] First-class GLM-4 support in the LiteLLM adapter config and model-selector grouping.
-- [ ] OpenRouter integration for 200+ models through one key. Model discovery and GLM routing are already in place; confirm what remains.
+Delivered; one gap is left.
+
+- [x] GLM support: GLM-5.x models in the catalog, a separate row for Z.ai Coding Plan keys, live model discovery for Zhipu and Z.ai Coding Plan, and GLM in the model selector's grouping.
+- [x] OpenRouter: the whole catalog (300+ models) through one key, searchable in the selector, with a 24-hour cache and add-by-id.
+- [ ] OpenRouter models outside the catalog meter at the `openrouter/auto` estimate rather than their own rate (see 3.8 and the `pricing.json` README).
 
 ### 4.14 AI Humanizer / Pattern Breaker
 
 Ethical scope lock: a writing-quality tool only, not an academic-dishonesty tool. Never market as "defeat AI detection".
 
-- [ ] `humanizer.py`: a local-only rewrite engine (Llama 3.1 8B / Mistral 7B via Ollama).
-- [ ] Techniques: perplexity injection, burstiness variation (spaCy sentence segmentation), transition-word filtering, active-voice conversion (spaCy dependency parse), list-to-prose conversion, structural randomisation (rules-based, no LLM).
-- [ ] Context-detection guardrail: activates only on `.md`, `.txt`, commit messages, PR body fields and code comments; never on `.py`, `.ts` or `.go` source code.
+Partly built: `humanizer.py` holds the scope lock (`.md` and `.txt` files, and the commit-message, PR-body and code-comment contexts), a banned-transition filter and a sentence-length variation measure, with tests. Nothing calls it from the backend or the UI yet, and it does not rewrite text.
+
+- [x] Context-detection guardrail in `humanizer.py`: refuses anything but `.md`, `.txt`, commit messages, PR body fields and code comments, never `.py`, `.ts` or `.go` source.
+- [x] Transition-word filtering (rules only, no LLM).
+- [ ] A `/humanize` route and a local-only rewrite engine (Llama 3.1 8B / Mistral 7B via Ollama).
+- [ ] Remaining techniques: perplexity injection, burstiness variation (spaCy sentence segmentation), active-voice conversion (spaCy dependency parse), list-to-prose conversion, structural randomisation.
 - [ ] Right-click "Humanize" / Cmd+Shift+H → a panel with tone options (Natural / Technical / Casual) and an intensity slider.
 - [ ] Side-by-side diff view with Accept/Regenerate.
 - [ ] Terms of Service: an explicit prohibition on academic-dishonesty use.
@@ -377,7 +421,7 @@ Move one piece at a time, each only after it passes parity tests, as LiteLLM is 
 
 ## 6. Where the harness and the roadmap overlap
 
-These pairs cover related ground and should be planned together.
+These pairs cover related ground and should be planned together. The H steps refer to the harness branch; none of them is in `main` yet (see H00).
 
 | Roadmap item | Harness step | How they differ |
 |---|---|---|
