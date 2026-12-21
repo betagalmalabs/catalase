@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "description": "Config and review list for the weekly new-model watch (scripts/pricing/new-models.mjs). `seen` holds upstream LiteLLM keys already reviewed; do not hand-edit it, the weekly pull request maintains it. To re-seed after changing groups or ignore_patterns: node scripts/pricing/update-pricing.mjs --seed-watch",
-  "as_of": "2026-12-11",
+  "as_of": "2026-12-21",
   "modes": [
     "chat",
     "responses"
@@ -96,8 +96,10 @@
     "gemini/gemini-3.8-flash",
     "gemini/gemini-4-argon",
     "gemini/gemini-4-carbon",
+    "gemini/gemini-4-helium-eap",
     "gemini/gemini-4-hydrogen",
     "gemini/gemini-4-neon",
+    "gemini/gemini-helium",
     "gemini/gemini-omni-1.1-flash",
     "gemini/gemini-omni-1.2-flash",
     "gemini/gemini-omni-flash-preview",
@@ -149,16 +151,20 @@
     "gpt-6-astra-law",
     "gpt-6-cyber",
     "gpt-6-luna",
+    "gpt-6-luna-healthcare",
     "gpt-6-rosalind",
     "gpt-6-sol",
     "gpt-6.1-sol",
     "gpt-6.1-sol-healthcare",
     "gpt-6.1-terra",
+    "gpt-6.1-terra-healthcare",
     "gpt-6.2-astra",
     "gpt-6.2-astra-healthcare",
     "gpt-6.2-astra-law",
     "gpt-6.2-sol",
     "gpt-6.2-sol-healthcare",
+    "gpt-6.3-astra",
+    "gpt-6.3-astra-healthcare",
     "gpt-rosalind-discovery",
     "o1",
     "o1-pro",
@@ -210,6 +216,7 @@
     "zai/glm-5.2",
     "zai/glm-5.3",
     "zai/glm-5.3-flash",
+    "zai/glm-5.4",
     "zai/glm-5v-turbo"
   ]
 }
